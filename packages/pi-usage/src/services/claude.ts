@@ -12,7 +12,7 @@ import {
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 
 /** Claude subscriptions (Pro, Max), read from the endpoint behind Claude Code's /usage. */
-export const claude: UsageService = {
+export const CLAUDE: UsageService = {
   name: "Claude",
   matchesBaseUrl: (baseUrl) => hasHost(baseUrl, "api.anthropic.com"),
   async fetchWindows(token, fetchJson) {

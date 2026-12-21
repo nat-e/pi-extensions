@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { formatReset, UsageOverlay, type UsageOverlayOptions } from "../src/overlay.ts";
 
 // Tests read plain text: the theme only needs to pass it through.
-const PLAIN_THEME = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
+const PLAIN_THEME: UsageOverlayOptions["theme"] = { fg: (_color, text) => text, bold: (text) => text };
 const NOW = new Date(2026, 11, 21, 13, 20);
-const minutesLater = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+function minutesLater(minutes: number): Date {
+  return new Date(NOW.getTime() + minutes * 60_000);
+}
 
 function overlay(options: Partial<UsageOverlayOptions> = {}): UsageOverlay {
   return new UsageOverlay({
@@ -84,18 +85,28 @@ describe("UsageOverlay", () => {
     const view = filledOverlay();
     assert.ok(view.render(56).includes("│  Session  █████░░░░░   48% used   in 2h 14m · 15:34  │"));
     for (let width = 1; width <= 100; width++) {
-      for (const line of view.render(width)) assert.ok(visibleWidth(line) <= width, `width ${width}: ${line}`);
+      for (const line of view.render(width)) {
+        assert.ok(visibleWidth(line) <= width, `width ${width}: ${line}`);
+      }
     }
   });
 
   it("closes on Esc, q and Ctrl+C", () => {
     for (const key of ["\x1b", "q", "\x03"]) {
       let closed = false;
-      overlay({ onClose: () => (closed = true) }).handleInput(key);
+      overlay({
+        onClose: () => {
+          closed = true;
+        },
+      }).handleInput(key);
       assert.ok(closed, JSON.stringify(key));
     }
     let closed = false;
-    overlay({ onClose: () => (closed = true) }).handleInput("x");
+    overlay({
+      onClose: () => {
+        closed = true;
+      },
+    }).handleInput("x");
     assert.equal(closed, false);
   });
 });

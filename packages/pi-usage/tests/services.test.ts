@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { chatgpt, parseChatgptUsage } from "../src/services/chatgpt.ts";
-import { claude, parseClaudeUsage } from "../src/services/claude.ts";
-import { google, parseGoogleQuota, parseProjectId } from "../src/services/google.ts";
+import { CHATGPT, parseChatgptUsage } from "../src/services/chatgpt.ts";
+import { CLAUDE, parseClaudeUsage } from "../src/services/claude.ts";
+import { GOOGLE, parseGoogleQuota, parseProjectId } from "../src/services/google.ts";
 import {
   type FetchJson,
   HttpError,
@@ -17,8 +17,8 @@ function fixture(name: string): unknown {
 }
 
 /** Returns a FetchJson that answers each request in turn and records them. */
-function scriptedFetch(...answers: (unknown | Error)[]) {
-  const requests: { url: string; request: JsonRequest }[] = [];
+function scriptedFetch(...answers: unknown[]) {
+  const requests: Array<{ url: string; request: JsonRequest }> = [];
   const fetchJson: FetchJson = async (url, request) => {
     requests.push({ url, request });
     const answer = answers.shift();
@@ -48,14 +48,14 @@ function jwt(claims: object): string {
 
 describe("Claude", () => {
   it("matches Anthropic's API by host", () => {
-    assert.equal(claude.matchesBaseUrl("https://api.anthropic.com"), true);
-    assert.equal(claude.matchesBaseUrl("https://api.anthropic.com/v1"), true);
-    assert.equal(claude.matchesBaseUrl("https://opencode.ai/inference/anthropic"), false);
-    assert.equal(claude.matchesBaseUrl("not a url"), false);
+    assert.equal(CLAUDE.matchesBaseUrl("https://api.anthropic.com"), true);
+    assert.equal(CLAUDE.matchesBaseUrl("https://api.anthropic.com/v1"), true);
+    assert.equal(CLAUDE.matchesBaseUrl("https://opencode.ai/inference/anthropic"), false);
+    assert.equal(CLAUDE.matchesBaseUrl("not a url"), false);
   });
 
   it("rejects API keys before any request", async () => {
-    assert.match(await rejection(claude, "sk-ant-api03-abc"), /API key/);
+    assert.match(await rejection(CLAUDE, "sk-ant-api03-abc"), /API key/);
   });
 
   it("reads the limits list first", () => {
@@ -84,7 +84,7 @@ describe("Claude", () => {
 
   it("sends the token only to the usage endpoint", async () => {
     const { fetchJson, requests } = scriptedFetch(fixture("claude-limits"));
-    await claude.fetchWindows("sk-ant-oat01-token", fetchJson);
+    await CLAUDE.fetchWindows("sk-ant-oat01-token", fetchJson);
     assert.deepEqual(requests, [
       {
         url: "https://api.anthropic.com/api/oauth/usage",
@@ -105,20 +105,20 @@ describe("ChatGPT", () => {
   const token = jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "account-123" } });
 
   it("matches the Codex base URL", () => {
-    assert.equal(chatgpt.matchesBaseUrl("https://chatgpt.com/backend-api"), true);
-    assert.equal(chatgpt.matchesBaseUrl("https://api.openai.com/v1"), false);
+    assert.equal(CHATGPT.matchesBaseUrl("https://chatgpt.com/backend-api"), true);
+    assert.equal(CHATGPT.matchesBaseUrl("https://api.openai.com/v1"), false);
   });
 
   it("needs the account ID in the token before any request", async () => {
     const message = "Couldn't read the ChatGPT account from the login";
-    assert.equal(await rejection(chatgpt, jwt({ sub: "user" })), message);
-    assert.equal(await rejection(chatgpt, "sk-proj-abc"), message);
-    assert.equal(await rejection(chatgpt, "a.!!!.b"), message);
+    assert.equal(await rejection(CHATGPT, jwt({ sub: "user" })), message);
+    assert.equal(await rejection(CHATGPT, "sk-proj-abc"), message);
+    assert.equal(await rejection(CHATGPT, "a.!!!.b"), message);
   });
 
   it("sends the account ID from the token", async () => {
     const { fetchJson, requests } = scriptedFetch(fixture("chatgpt-usage"));
-    await chatgpt.fetchWindows(token, fetchJson);
+    await CHATGPT.fetchWindows(token, fetchJson);
     assert.equal(requests[0]?.url, "https://chatgpt.com/backend-api/wham/usage");
     assert.deepEqual(requests[0]?.request.headers, {
       Authorization: `Bearer ${token}`,
@@ -146,13 +146,13 @@ describe("ChatGPT", () => {
 
 describe("Google", () => {
   it("matches the Antigravity servers", () => {
-    assert.equal(google.matchesBaseUrl("https://cloudcode-pa.googleapis.com"), true);
-    assert.equal(google.matchesBaseUrl("https://daily-cloudcode-pa.googleapis.com"), true);
-    assert.equal(google.matchesBaseUrl("https://generativelanguage.googleapis.com/v1beta"), false);
+    assert.equal(GOOGLE.matchesBaseUrl("https://cloudcode-pa.googleapis.com"), true);
+    assert.equal(GOOGLE.matchesBaseUrl("https://daily-cloudcode-pa.googleapis.com"), true);
+    assert.equal(GOOGLE.matchesBaseUrl("https://generativelanguage.googleapis.com/v1beta"), false);
   });
 
   it("rejects cortexkit's vault marker before any request", async () => {
-    assert.match(await rejection(google, "antigravity-vault-custody"), /vault/);
+    assert.match(await rejection(GOOGLE, "antigravity-vault-custody"), /vault/);
   });
 
   it("reads the project, falling back to the default one", () => {
@@ -197,7 +197,7 @@ describe("Google", () => {
 
   it("asks for the quota of the project loadCodeAssist names", async () => {
     const { fetchJson, requests } = scriptedFetch(fixture("google-load-code-assist"), fixture("google-quota-summary"));
-    const windows = await google.fetchWindows("ya29.token", fetchJson);
+    const windows = await GOOGLE.fetchWindows("ya29.token", fetchJson);
     assert.equal(windows.length, 2);
     assert.deepEqual(
       requests.map(({ url, request }) => [url, request.method, request.body]),
@@ -224,8 +224,8 @@ describe("Google", () => {
   });
 
   it("retries loadCodeAssist on production after a server error", async () => {
-    const { fetchJson, requests } = scriptedFetch(new HttpError(503, undefined), {}, fixture("google-quota-summary"));
-    await google.fetchWindows("ya29.token", fetchJson);
+    const { fetchJson, requests } = scriptedFetch(new HttpError(503), {}, fixture("google-quota-summary"));
+    await GOOGLE.fetchWindows("ya29.token", fetchJson);
     assert.deepEqual(
       requests.map(({ url, request }) => [url, request.body]),
       [
@@ -244,7 +244,7 @@ describe("Google", () => {
 
   it("doesn't retry after a client error", async () => {
     const { fetchJson, requests } = scriptedFetch(new HttpError(403, "Forbidden"));
-    await assert.rejects(google.fetchWindows("ya29.token", fetchJson), HttpError);
+    await assert.rejects(GOOGLE.fetchWindows("ya29.token", fetchJson), HttpError);
     assert.equal(requests.length, 1);
   });
 });

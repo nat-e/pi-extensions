@@ -7,7 +7,7 @@ import type { UsageWindow } from "./services/service.ts";
 export const OVERLAY_WIDTH = 72;
 
 const BAR_WIDTH = 20;
-/** Narrower bars are hidden: they no longer show the share at a glance. */
+/** The narrowest bar shown: a narrower one no longer shows the share at a glance, so it's hidden. */
 const MIN_BAR_WIDTH = 5;
 const LABEL_WIDTH = 8;
 const PERCENT_WIDTH = "100% used".length;
@@ -21,13 +21,13 @@ const PADDING = "  ";
 const MINUTE_MS = 60_000;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-/** What the overlay shows, and how it reports being closed. */
+/** The overlay's sections, look and keys, and the callback that closes it. */
 export interface UsageOverlayOptions {
   /** One section title per target, in order. */
   titles: readonly string[];
   /** The service names listed when there's nothing to show. */
   supportedServices: readonly string[];
-  theme: Theme;
+  theme: Pick<Theme, "fg" | "bold">;
   keybindings: Pick<KeybindingsManager, "matches">;
   /** Called on Esc, q or Ctrl+C. */
   onClose: () => void;
@@ -38,7 +38,7 @@ export interface UsageOverlayOptions {
 /** The /usage overlay: a card with a section per target, each "Loading…" until its report arrives. */
 export class UsageOverlay implements Component {
   private readonly options: UsageOverlayOptions;
-  private readonly theme: Theme;
+  private readonly theme: UsageOverlayOptions["theme"];
   private readonly reports: UsageReport[];
 
   constructor(options: UsageOverlayOptions) {
@@ -96,7 +96,9 @@ export class UsageOverlay implements Component {
     const resets = new Map<UsageWindow, string>();
     for (const report of this.reports) {
       if (report.status !== "ok") continue;
-      for (const window of report.windows) resets.set(window, formatReset(window.resetsAt, now));
+      for (const window of report.windows) {
+        resets.set(window, formatReset(window.resetsAt, now));
+      }
     }
     // One bar width for every row keeps the columns aligned. The bar shrinks first on narrow panes.
     const widestReset = Math.max(0, ...[...resets.values()].map((reset) => reset.length));

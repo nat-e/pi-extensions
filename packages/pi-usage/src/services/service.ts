@@ -4,7 +4,7 @@ export interface UsageWindow {
   /** The share of the limit used, rounded and clamped to 0–100. */
   usedPercent: number;
   /** When the limit resets; undefined while the window hasn't started. */
-  resetsAt: Date | undefined;
+  resetsAt?: Date;
 }
 
 /** A JSON request to a usage endpoint. */
@@ -26,7 +26,7 @@ export type FetchJson = (url: string, request: JsonRequest) => Promise<unknown>;
 /** A subscription service whose limits /usage can read. */
 export interface UsageService {
   name: string;
-  /** Whether a model's base URL points at this service. */
+  /** Returns whether a model's base URL points at this service. */
   matchesBaseUrl(baseUrl: string): boolean;
   /**
    * Requests the limits; returns no windows when the response has none it knows.
@@ -41,9 +41,9 @@ export interface UsageService {
 export class HttpError extends Error {
   readonly status: number;
   /** The server's one-line explanation, if it gave one. */
-  readonly detail: string | undefined;
+  readonly detail?: string;
 
-  constructor(status: number, detail: string | undefined) {
+  constructor(status: number, detail?: string) {
     super(`HTTP ${status}${detail ? `: ${detail}` : ""}`);
     this.name = "HttpError";
     this.status = status;
@@ -72,7 +72,7 @@ export function asObject(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** Returns a value as an array of plain objects, dropping other items. */
-export function asObjects(value: unknown): Record<string, unknown>[] {
+export function asObjects(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value)) return [];
   return value.map((item) => asObject(item)).filter((item) => item !== undefined);
 }
@@ -81,7 +81,7 @@ export function asObjects(value: unknown): Record<string, unknown>[] {
 export function usageWindow(
   label: UsageWindow["label"],
   usedPercent: unknown,
-  resetsAt: Date | undefined,
+  resetsAt?: Date,
 ): UsageWindow | undefined {
   if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent)) return undefined;
   return { label, usedPercent: Math.round(Math.min(100, Math.max(0, usedPercent))), resetsAt };

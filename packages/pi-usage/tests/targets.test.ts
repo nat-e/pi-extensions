@@ -5,16 +5,17 @@ import { SERVICES } from "../src/services/index.ts";
 import { findTargets } from "../src/targets.ts";
 
 /** Returns a registry with these models whose providers in `oauth` use a subscription login. */
-function fakeRegistry(models: { provider: string; baseUrl: string }[], oauth: string[]) {
+function fakeRegistry(models: Array<{ provider: string; baseUrl: string }>, oauth: string[]) {
   return {
     // The code under test reads only `provider` and `baseUrl`.
-    getAll: () => models as Model<Api>[],
+    getAll: () => models as Array<Model<Api>>,
     isUsingOAuth: (model: Model<Api>) => oauth.includes(model.provider),
   };
 }
 
-const summarize = (registry: ReturnType<typeof fakeRegistry>) =>
-  findTargets(registry, SERVICES).map((target) => [target.title, target.piProvider, target.service.name]);
+function summarize(registry: ReturnType<typeof fakeRegistry>): string[][] {
+  return findTargets(registry, SERVICES).map((target) => [target.title, target.piProvider, target.service.name]);
+}
 
 describe("findTargets", () => {
   it("matches providers by base URL, in service order", () => {

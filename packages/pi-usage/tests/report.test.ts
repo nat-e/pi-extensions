@@ -8,7 +8,7 @@ import type { UsageTarget } from "../src/targets.ts";
 const TOKEN = "secret-token-1234567890";
 
 /** A service that reads `{session, week}` percentages from one GET request. */
-const service: UsageService = {
+const SERVICE: UsageService = {
   name: "Claude",
   matchesBaseUrl: () => true,
   async fetchWindows(token, fetchJson) {
@@ -25,7 +25,7 @@ const service: UsageService = {
     ];
   },
 };
-const target: UsageTarget = { service, piProvider: "anthropic-2", title: "Claude" };
+const TARGET: UsageTarget = { service: SERVICE, piProvider: "anthropic-2", title: "Claude" };
 
 /** The login and network a report reads. */
 interface ReportDeps {
@@ -46,7 +46,7 @@ function answer(status: number, body: string): typeof fetch {
 }
 
 function load(deps: ReportDeps, signal = new AbortController().signal): Promise<UsageReport> {
-  return loadReport(target, deps.registry, signal, deps.fetch);
+  return loadReport(TARGET, deps.registry, signal, deps.fetch);
 }
 
 const LOGIN_EXPIRED: UsageReport = { status: "error", message: "Login expired: run /login anthropic-2" };
@@ -80,7 +80,9 @@ describe("loadReport", () => {
     const deps = fakeDeps(
       (_url, init) =>
         new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason);
+          });
           closed.abort();
         }),
     );
@@ -88,7 +90,7 @@ describe("loadReport", () => {
   });
 
   describe("failures", () => {
-    const cases: [string, ReportDeps, string][] = [
+    const cases: Array<[string, ReportDeps, string]> = [
       ["no login", fakeDeps(answer(200, "{}"), null), LOGIN_EXPIRED.message],
       [
         "a login that fails to renew",

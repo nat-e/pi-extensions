@@ -1,13 +1,13 @@
 import { asObject, hasHost, TokenRejectedError, type UsageService, type UsageWindow, usageWindow } from "./service.ts";
 
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
-const WINDOW_LABELS = new Map<number, UsageWindow["label"]>([
+const WINDOW_LABELS = new Map<unknown, UsageWindow["label"]>([
   [5 * 60 * 60, "Session"],
   [7 * 24 * 60 * 60, "Week"],
 ]);
 
 /** ChatGPT subscriptions (Plus, Pro), read from the endpoint behind Codex's /status. */
-export const chatgpt: UsageService = {
+export const CHATGPT: UsageService = {
   name: "ChatGPT",
   matchesBaseUrl: (baseUrl) => hasHost(baseUrl, "chatgpt.com"),
   async fetchWindows(token, fetchJson) {
@@ -21,11 +21,11 @@ export const chatgpt: UsageService = {
   },
 };
 
-/** Returns the windows of a usage response that last five hours or a week, shortest first. */
+/** Returns the windows of a usage response that last five hours or a week. */
 export function parseChatgptUsage(body: unknown): UsageWindow[] {
   const rateLimit = asObject(asObject(body)?.rate_limit);
   const windows = [asObject(rateLimit?.primary_window), asObject(rateLimit?.secondary_window)].map((entry) => {
-    const label = WINDOW_LABELS.get(Number(entry?.limit_window_seconds));
+    const label = WINDOW_LABELS.get(entry?.limit_window_seconds);
     const resetAt = entry?.reset_at;
     return (
       label &&

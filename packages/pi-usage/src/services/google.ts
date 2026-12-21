@@ -24,7 +24,7 @@ const BUCKET_LABELS = new Map<unknown, UsageWindow["label"]>([
 ]);
 
 /** Google's Antigravity subscriptions, read as the Antigravity CLI does. Only the Gemini limits are shown. */
-export const google: UsageService = {
+export const GOOGLE: UsageService = {
   name: "Google",
   matchesBaseUrl: (baseUrl) => hasHost(baseUrl, "cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"),
   async fetchWindows(token, fetchJson) {

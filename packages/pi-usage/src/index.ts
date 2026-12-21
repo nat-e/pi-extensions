@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { OVERLAY_WIDTH, UsageOverlay } from "./overlay.ts";
-import { loadReport, type ReportDeps } from "./report.ts";
+import { loadReport } from "./report.ts";
 import { SERVICES } from "./services/index.ts";
 import { findTargets } from "./targets.ts";
 
@@ -15,10 +15,6 @@ export default function (pi: ExtensionAPI) {
       }
 
       const targets = findTargets(ctx.modelRegistry, SERVICES);
-      const deps: ReportDeps = {
-        getProviderAuth: (provider) => ctx.modelRegistry.getProviderAuth(provider),
-        fetch: (input, init) => fetch(input, init),
-      };
       // Closing the overlay aborts pending requests and drops results that arrive later.
       const closed = new AbortController();
       try {
@@ -35,7 +31,7 @@ export default function (pi: ExtensionAPI) {
               },
             });
             targets.forEach((target, index) => {
-              void loadReport(target, deps, closed.signal).then((report) => {
+              void loadReport(target, ctx.modelRegistry, closed.signal).then((report) => {
                 if (closed.signal.aborted) return;
                 overlay.setReport(index, report);
                 tui.requestRender();

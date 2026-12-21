@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { loadReport, type ReportDeps, type UsageReport } from "../src/report.ts";
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { loadReport, type UsageReport } from "../src/report.ts";
 import { TokenRejectedError, type UsageService } from "../src/services/service.ts";
 import type { UsageTarget } from "../src/targets.ts";
 
@@ -26,10 +27,16 @@ const service: UsageService = {
 };
 const target: UsageTarget = { service, piProvider: "anthropic-2", title: "Claude" };
 
+/** The login and network a report reads. */
+interface ReportDeps {
+  registry: Pick<ModelRegistry, "getProviderAuth">;
+  fetch: typeof fetch;
+}
+
 /** Returns deps whose login resolves to `token`, or to none when null, and whose fetch answers with `respond`. */
 function fakeDeps(respond: typeof fetch, token: string | null = TOKEN): ReportDeps {
   return {
-    getProviderAuth: async () => (token === null ? undefined : { auth: { apiKey: token } }),
+    registry: { getProviderAuth: async () => (token === null ? undefined : { auth: { apiKey: token } }) },
     fetch: respond,
   };
 }
@@ -39,7 +46,7 @@ function answer(status: number, body: string): typeof fetch {
 }
 
 function load(deps: ReportDeps, signal = new AbortController().signal): Promise<UsageReport> {
-  return loadReport(target, deps, signal);
+  return loadReport(target, deps.registry, signal, deps.fetch);
 }
 
 const LOGIN_EXPIRED: UsageReport = { status: "error", message: "Login expired: run /login anthropic-2" };
@@ -86,8 +93,10 @@ describe("loadReport", () => {
       [
         "a login that fails to renew",
         {
-          getProviderAuth: async () => {
-            throw new Error(`refresh failed for ${TOKEN}`);
+          registry: {
+            getProviderAuth: async () => {
+              throw new Error(`refresh failed for ${TOKEN}`);
+            },
           },
           fetch: answer(200, "{}"),
         },
@@ -95,7 +104,7 @@ describe("loadReport", () => {
       ],
       [
         "a login without a token",
-        { getProviderAuth: async () => ({ auth: {} }), fetch: answer(200, "{}") },
+        { registry: { getProviderAuth: async () => ({ auth: {} }) }, fetch: answer(200, "{}") },
         LOGIN_EXPIRED.message,
       ],
       ["a rejected token", fakeDeps(answer(200, "{}"), "api-key-123"), "Signed in with an API key: …"],

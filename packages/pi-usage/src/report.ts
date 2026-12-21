@@ -11,27 +11,27 @@ export type UsageReport =
   /** A one-line explanation. */
   | { status: "error"; message: string };
 
-/** The Pi and network functions a report uses, replaced in tests. */
-export interface ReportDeps {
-  getProviderAuth: ModelRegistry["getProviderAuth"];
-  fetch: typeof fetch;
-}
-
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_MESSAGE_LENGTH = 100;
 
 /**
- * Reads a target's login and its limits. Never throws: every failure becomes a
- * one-line message, which never contains the token.
+ * Reads a target's login from `registry` and its limits with `fetchFunction`.
+ * Never throws: every failure becomes a one-line message, which never contains
+ * the token.
  */
-export async function loadReport(target: UsageTarget, deps: ReportDeps, signal: AbortSignal): Promise<UsageReport> {
+export async function loadReport(
+  target: UsageTarget,
+  registry: Pick<ModelRegistry, "getProviderAuth">,
+  signal: AbortSignal,
+  fetchFunction: typeof fetch = fetch,
+): Promise<UsageReport> {
   const { service, piProvider } = target;
   const loginExpired: UsageReport = { status: "error", message: loginExpiredMessage(piProvider) };
 
   // Resolving the login renews an expired token, which throws when renewal fails.
   let token: string | undefined;
   try {
-    token = (await deps.getProviderAuth(piProvider))?.auth.apiKey;
+    token = (await registry.getProviderAuth(piProvider))?.auth.apiKey;
   } catch {
     return loginExpired;
   }
@@ -39,7 +39,7 @@ export async function loadReport(target: UsageTarget, deps: ReportDeps, signal: 
 
   let windows: UsageWindow[];
   try {
-    windows = await service.fetchWindows(token, guardedFetchJson(deps.fetch, signal));
+    windows = await service.fetchWindows(token, guardedFetchJson(fetchFunction, signal));
   } catch (error) {
     // Scrubbing before shortening, so no part of the token survives.
     const message = describeFailure(error, target).replaceAll(token, "…");

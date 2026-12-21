@@ -20,12 +20,20 @@ import { Type } from "typebox";
 
 type Request = { mode: "ask" | "show"; name: string; reason?: string; value?: string; error?: boolean };
 type Answer = { value?: string; shown?: boolean; copied?: boolean; cancelled?: boolean };
-type ShellResult = { exitCode: number; stdout: string; stderr: string; timedOut: boolean; aborted: boolean; truncated: boolean };
+type ShellResult = {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  aborted: boolean;
+  truncated: boolean;
+};
 type Token = { text: string; quoted: boolean };
 type Format = "json" | "dotenv" | "raw";
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const RESERVED = /^(PATH|HOME|SHELL|USER|LOGNAME|PWD|OLDPWD|IFS|ENV|BASH_ENV|ZDOTDIR|TMPDIR|TERM|CDPATH|FPATH|PS[1-4]|PROMPT_COMMAND|(LD|DYLD|GIT|BASH_FUNC|PI)_.*)$/;
+const RESERVED =
+  /^(PATH|HOME|SHELL|USER|LOGNAME|PWD|OLDPWD|IFS|ENV|BASH_ENV|ZDOTDIR|TMPDIR|TERM|CDPATH|FPATH|PS[1-4]|PROMPT_COMMAND|(LD|DYLD|GIT|BASH_FUNC|PI)_.*)$/;
 const MIN_SCRUB_LENGTH = 4;
 const MIN_LINE_SCRUB_LENGTH = 16;
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
@@ -157,15 +165,21 @@ function isDecryptCommand(command: string, depth = 0): boolean {
     const args = segment.slice(idx + 1);
 
     if (SUBSHELLS.has(cmd)) {
-      const cIdx = args.findIndex(t => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(t.text));
+      const cIdx = args.findIndex((t) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(t.text));
       if (cIdx !== -1 && args[cIdx + 1] && isDecryptCommand(args[cIdx + 1].text, depth + 1)) return true;
       continue;
     }
     if (cmd === "sops") {
       for (const arg of args) {
         if (!arg.quoted && arg.text === "--") break;
-        if (arg.text === "decrypt" || arg.text === "exec-env" || arg.text === "exec-file" ||
-          arg.text === "--decrypt" || /^-[a-zA-Z]*d[a-zA-Z]*$/.test(arg.text)) return true;
+        if (
+          arg.text === "decrypt" ||
+          arg.text === "exec-env" ||
+          arg.text === "exec-file" ||
+          arg.text === "--decrypt" ||
+          /^-[a-zA-Z]*d[a-zA-Z]*$/.test(arg.text)
+        )
+          return true;
       }
     } else if (cmd === "age") {
       for (const arg of args) {
@@ -174,7 +188,7 @@ function isDecryptCommand(command: string, depth = 0): boolean {
       }
     } else if (cmd === "chezmoi") {
       // Both print decrypted files. Only the subcommand counts, not a later word such as a commit message.
-      const subcommand = args.find(t => !t.text.startsWith("-"))?.text;
+      const subcommand = args.find((t) => !t.text.startsWith("-"))?.text;
       if (subcommand === "decrypt" || subcommand === "cat") return true;
     }
   }
@@ -183,15 +197,22 @@ function isDecryptCommand(command: string, depth = 0): boolean {
 
 // Use local clipboard programs: no secret arguments, files or terminal escape sequences.
 async function copy(value: string, signal?: AbortSignal): Promise<boolean> {
-  const commands: [string, string[]][] = process.platform === "darwin" ? [["/usr/bin/pbcopy", []]] : [
-    ...(process.env.WAYLAND_DISPLAY ? [["wl-copy", []] as [string, string[]]] : []),
-    ...(process.env.DISPLAY ? [["xclip", ["-selection", "clipboard"]] as [string, string[]],
-      ["xsel", ["--clipboard", "--input"]] as [string, string[]]] : []),
-  ];
+  const commands: [string, string[]][] =
+    process.platform === "darwin"
+      ? [["/usr/bin/pbcopy", []]]
+      : [
+          ...(process.env.WAYLAND_DISPLAY ? [["wl-copy", []] as [string, string[]]] : []),
+          ...(process.env.DISPLAY
+            ? [
+                ["xclip", ["-selection", "clipboard"]] as [string, string[]],
+                ["xsel", ["--clipboard", "--input"]] as [string, string[]],
+              ]
+            : []),
+        ];
   for (const [command, args] of commands) {
     if (signal?.aborted) return false;
     const copied = await new Promise<boolean>((resolve) => {
-      const child = execFile(command, args, { timeout: 5000, maxBuffer: 4096, signal }, error => resolve(!error));
+      const child = execFile(command, args, { timeout: 5000, maxBuffer: 4096, signal }, (error) => resolve(!error));
       child.stdin?.on("error", () => {});
       child.stdin?.end(value);
     });
@@ -201,8 +222,12 @@ async function copy(value: string, signal?: AbortSignal): Promise<boolean> {
 }
 
 // Reads a secrets command's output as [name, value] pairs. Errors never quote the output.
-function parseSecrets(output: string, format: Format, name?: string, prefix?: string):
-  { entries: [string, string][]; skipped: string[] } | { error: string } {
+function parseSecrets(
+  output: string,
+  format: Format,
+  name?: string,
+  prefix?: string,
+): { entries: [string, string][]; skipped: string[] } | { error: string } {
   const entries: [string, string][] = [];
   const skipped: string[] = [];
   const named = (key: string) => (prefix ? `${prefix}_${key}` : key);
@@ -221,7 +246,9 @@ function parseSecrets(output: string, format: Format, name?: string, prefix?: st
     // Nested keys join with _ in upper case: db.password gives DB_PASSWORD. Only text values count:
     // storing true or 5432 would redact them from every later output.
     const walk = (value: unknown, path: string[]) => {
-      const key = named(path.join("_")).replace(/[^A-Za-z0-9_]/g, "_").toUpperCase();
+      const key = named(path.join("_"))
+        .replace(/[^A-Za-z0-9_]/g, "_")
+        .toUpperCase();
       if (typeof value === "string") entries.push([key, value]);
       else if (value && typeof value === "object" && !Array.isArray(value)) {
         for (const [child, nested] of Object.entries(value)) walk(nested, [...path, child]);
@@ -247,109 +274,135 @@ function parseSecrets(output: string, format: Format, name?: string, prefix?: st
 }
 
 function literal(value: string): string {
-  return value.replace(/\t/g, "    ").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,
-    character => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  return value
+    .replace(/\t/g, "    ")
+    .replace(
+      /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,
+      (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`,
+    );
 }
 
 async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSignal): Promise<Answer> {
   const asking = request.mode === "ask";
   const copied = !asking && !request.error ? await copy(request.value ?? "", signal) : false;
   if (signal?.aborted) return { cancelled: true };
-  return ctx.ui.custom<Answer>((tui, theme, keybindings, done) => {
-    let characters: string[] = [];
-    let cursor = 0;
-    let paste: string | undefined;
-    let scroll = 0;
-    let focused = false;
-    const close = () => done(asking ? { cancelled: true } : { shown: true, copied });
-    const abort = () => done({ cancelled: true });
-    signal?.addEventListener("abort", abort, { once: true });
-    const insert = (text: string) => {
-      const added = Array.from(text.replace(/\0/g, ""));
-      characters = characters.slice(0, cursor).concat(added, characters.slice(cursor));
-      cursor += added.length;
-    };
-    const component = {
-      get focused() { return focused; },
-      set focused(value: boolean) { focused = value; },
-      render(width: number): string[] {
-        // A filled, fully bordered card stands out from the chat behind it; Pi overlays cannot dim it.
-        const inner = Math.max(1, width - 6);
-        const fill = (value: string) => theme.bg("customMessageBg", value);
-        const edge = (value: string) => fill(theme.fg(request.error ? "error" : "borderAccent", value));
-        // Truncation can end in a full reset, so the padding after the content gets its own fill.
-        const row = (content: string) => {
-          const shown = truncateToWidth(content, inner, "");
-          return edge("│") + fill("  ") + fill(shown) + fill(" ".repeat(Math.max(0, inner - visibleWidth(shown))) + "  ") + edge("│");
-        };
-        const text = (value: string) => new Text(value, 0, 0).render(inner);
-        const footerText = asking ? "Enter submits · Esc cancels" : request.error ? "Command failed · Enter closes"
-          : `${copied ? "Copied to clipboard" : "Clipboard unavailable"} · Enter closes`;
-        const footer = text(theme.fg(!asking && !copied && !request.error ? "warning" : "dim", footerText));
-        const maxHeight = Math.max(1, Math.min(Math.floor(tui.terminal.rows * 0.9), tui.terminal.rows - 2));
-        const header = [...text(theme.bold(theme.fg(request.error ? "error" : "accent", literal(request.name)))),
-          ...(request.reason ? text(theme.fg("muted", literal(request.reason))) : [])]
-          .slice(0, Math.max(1, maxHeight - footer.length - 5));
-        const height = Math.max(1, maxHeight - header.length - footer.length - 4);
-        let body: string[];
-        if (asking) {
-          const start = Math.max(0, cursor - inner + 1);
-          const before = "*".repeat(cursor - start);
-          const after = "*".repeat(Math.min(characters.length - cursor, Math.max(0, inner - before.length - 1)));
-          body = [`${before}${focused ? CURSOR_MARKER : ""}${renderFakeCursor(cursor < characters.length ? "*" : " ")}${after}`];
-        } else {
-          const lines = text(literal(request.value ?? ""));
-          scroll = Math.max(0, Math.min(scroll, lines.length - height));
-          body = lines.slice(scroll, scroll + height);
-        }
-        const line = "─".repeat(Math.max(0, width - 2));
-        return [edge(`╭${line}╮`), ...[...header, "", ...body, "", ...footer].map(row), edge(`╰${line}╯`)];
-      },
-      handleInput(data: string) {
-        if (asking && (paste !== undefined || data.includes("\x1b[200~"))) {
-          if (paste === undefined) {
-            paste = "";
-            data = data.slice(data.indexOf("\x1b[200~") + 6);
+  return ctx.ui.custom<Answer>(
+    (tui, theme, keybindings, done) => {
+      let characters: string[] = [];
+      let cursor = 0;
+      let paste: string | undefined;
+      let scroll = 0;
+      let focused = false;
+      const close = () => done(asking ? { cancelled: true } : { shown: true, copied });
+      const abort = () => done({ cancelled: true });
+      signal?.addEventListener("abort", abort, { once: true });
+      const insert = (text: string) => {
+        const added = Array.from(text.replace(/\0/g, ""));
+        characters = characters.slice(0, cursor).concat(added, characters.slice(cursor));
+        cursor += added.length;
+      };
+      const component = {
+        get focused() {
+          return focused;
+        },
+        set focused(value: boolean) {
+          focused = value;
+        },
+        render(width: number): string[] {
+          // A filled, fully bordered card stands out from the chat behind it; Pi overlays cannot dim it.
+          const inner = Math.max(1, width - 6);
+          const fill = (value: string) => theme.bg("customMessageBg", value);
+          const edge = (value: string) => fill(theme.fg(request.error ? "error" : "borderAccent", value));
+          // Truncation can end in a full reset, so the padding after the content gets its own fill.
+          const row = (content: string) => {
+            const shown = truncateToWidth(content, inner, "");
+            return (
+              edge("│") +
+              fill("  ") +
+              fill(shown) +
+              fill(" ".repeat(Math.max(0, inner - visibleWidth(shown))) + "  ") +
+              edge("│")
+            );
+          };
+          const text = (value: string) => new Text(value, 0, 0).render(inner);
+          const footerText = asking
+            ? "Enter submits · Esc cancels"
+            : request.error
+              ? "Command failed · Enter closes"
+              : `${copied ? "Copied to clipboard" : "Clipboard unavailable"} · Enter closes`;
+          const footer = text(theme.fg(!asking && !copied && !request.error ? "warning" : "dim", footerText));
+          const maxHeight = Math.max(1, Math.min(Math.floor(tui.terminal.rows * 0.9), tui.terminal.rows - 2));
+          const header = [
+            ...text(theme.bold(theme.fg(request.error ? "error" : "accent", literal(request.name)))),
+            ...(request.reason ? text(theme.fg("muted", literal(request.reason))) : []),
+          ].slice(0, Math.max(1, maxHeight - footer.length - 5));
+          const height = Math.max(1, maxHeight - header.length - footer.length - 4);
+          let body: string[];
+          if (asking) {
+            const start = Math.max(0, cursor - inner + 1);
+            const before = "*".repeat(cursor - start);
+            const after = "*".repeat(Math.min(characters.length - cursor, Math.max(0, inner - before.length - 1)));
+            body = [
+              `${before}${focused ? CURSOR_MARKER : ""}${renderFakeCursor(cursor < characters.length ? "*" : " ")}${after}`,
+            ];
+          } else {
+            const lines = text(literal(request.value ?? ""));
+            scroll = Math.max(0, Math.min(scroll, lines.length - height));
+            body = lines.slice(scroll, scroll + height);
           }
-          paste += data;
-          const end = paste.indexOf("\x1b[201~");
-          if (end !== -1) {
-            insert(paste.slice(0, end));
-            const remaining = paste.slice(end + 6);
-            paste = undefined;
-            if (remaining) this.handleInput(remaining);
-          }
-        } else if (keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
-          close();
-        } else if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
-          if (asking) done(characters.length ? { value: characters.join("") } : { cancelled: true });
-          else close();
-        } else if (asking) {
-          if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
-            if (cursor > 0) characters.splice(--cursor, 1);
-          } else if (keybindings.matches(data, "tui.editor.deleteCharForward")) characters.splice(cursor, 1);
-          else if (keybindings.matches(data, "tui.editor.cursorLeft")) cursor = Math.max(0, cursor - 1);
-          else if (keybindings.matches(data, "tui.editor.cursorRight")) cursor = Math.min(characters.length, cursor + 1);
-          else if (keybindings.matches(data, "tui.editor.cursorLineStart")) cursor = 0;
-          else if (keybindings.matches(data, "tui.editor.cursorLineEnd")) cursor = characters.length;
-          else if (matchesKey(data, "ctrl+u")) { characters.splice(0, cursor); cursor = 0; }
-          else {
-            const printable = decodeKittyPrintable(data) ?? data;
-            if (!/[\x00-\x1f\x7f-\x9f]/.test(printable)) insert(printable);
-          }
-        } else if (matchesKey(data, "up")) scroll--;
-        else if (matchesKey(data, "down")) scroll++;
-        tui.requestRender();
-      },
-      invalidate() {},
-      dispose() {
-        signal?.removeEventListener("abort", abort);
-        characters = [];
-        paste = undefined;
-      },
-    };
-    return component;
-  }, { overlay: true, overlayOptions: { width: "80%", maxHeight: "90%", margin: 1 } });
+          const line = "─".repeat(Math.max(0, width - 2));
+          return [edge(`╭${line}╮`), ...[...header, "", ...body, "", ...footer].map(row), edge(`╰${line}╯`)];
+        },
+        handleInput(data: string) {
+          if (asking && (paste !== undefined || data.includes("\x1b[200~"))) {
+            if (paste === undefined) {
+              paste = "";
+              data = data.slice(data.indexOf("\x1b[200~") + 6);
+            }
+            paste += data;
+            const end = paste.indexOf("\x1b[201~");
+            if (end !== -1) {
+              insert(paste.slice(0, end));
+              const remaining = paste.slice(end + 6);
+              paste = undefined;
+              if (remaining) this.handleInput(remaining);
+            }
+          } else if (keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
+            close();
+          } else if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
+            if (asking) done(characters.length ? { value: characters.join("") } : { cancelled: true });
+            else close();
+          } else if (asking) {
+            if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
+              if (cursor > 0) characters.splice(--cursor, 1);
+            } else if (keybindings.matches(data, "tui.editor.deleteCharForward")) characters.splice(cursor, 1);
+            else if (keybindings.matches(data, "tui.editor.cursorLeft")) cursor = Math.max(0, cursor - 1);
+            else if (keybindings.matches(data, "tui.editor.cursorRight"))
+              cursor = Math.min(characters.length, cursor + 1);
+            else if (keybindings.matches(data, "tui.editor.cursorLineStart")) cursor = 0;
+            else if (keybindings.matches(data, "tui.editor.cursorLineEnd")) cursor = characters.length;
+            else if (matchesKey(data, "ctrl+u")) {
+              characters.splice(0, cursor);
+              cursor = 0;
+            } else {
+              const printable = decodeKittyPrintable(data) ?? data;
+              if (!/[\x00-\x1f\x7f-\x9f]/.test(printable)) insert(printable);
+            }
+          } else if (matchesKey(data, "up")) scroll--;
+          else if (matchesKey(data, "down")) scroll++;
+          tui.requestRender();
+        },
+        invalidate() {},
+        dispose() {
+          signal?.removeEventListener("abort", abort);
+          characters = [];
+          paste = undefined;
+        },
+      };
+      return component;
+    },
+    { overlay: true, overlayOptions: { width: "80%", maxHeight: "90%", margin: 1 } },
+  );
 }
 
 function runShell(
@@ -378,7 +431,9 @@ function runShell(
 
     const killTree = () => {
       if (!child.pid) return;
-      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
     };
     const finish = (exitCode: number, errText?: string) => {
       if (settled) return;
@@ -394,8 +449,14 @@ function runShell(
         truncated,
       });
     };
-    const onAbort = () => { aborted = true; killTree(); };
-    const timer = setTimeout(() => { timedOut = true; killTree(); }, timeoutSeconds * 1000);
+    const onAbort = () => {
+      aborted = true;
+      killTree();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree();
+    }, timeoutSeconds * 1000);
     signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -411,8 +472,8 @@ function runShell(
       errChunks.push(take);
       errBytes += take.length;
     });
-    child.on("error", err => finish(1, err.message));
-    child.on("close", code => finish(code ?? 1));
+    child.on("error", (err) => finish(1, err.message));
+    child.on("close", (code) => finish(code ?? 1));
   });
 }
 
@@ -427,7 +488,10 @@ export default function (pi: ExtensionAPI) {
     values.set(name, value);
     // The lines of a multi-line value, such as a PEM key, stay redacted when output reflows it.
     const lines = value.includes("\n")
-      ? value.split(/\r?\n/).map(line => line.trim()).filter(line => line.length >= MIN_LINE_SCRUB_LENGTH)
+      ? value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.length >= MIN_LINE_SCRUB_LENGTH)
       : [];
     for (const part of [value, ...lines]) {
       if (part.length >= MIN_SCRUB_LENGTH) redacted.set(part, name);
@@ -438,8 +502,14 @@ export default function (pi: ExtensionAPI) {
   // One pass, longest value first, so a value never matches inside another's placeholder.
   const scrub = (text: string): string => {
     if (redacted.size === 0 || text.length < MIN_SCRUB_LENGTH) return text;
-    pattern ??= new RegExp([...redacted.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join("|"), "g");
-    return text.replace(pattern, match => `[secret:${redacted.get(match)}]`);
+    pattern ??= new RegExp(
+      [...redacted.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRegExp)
+        .join("|"),
+      "g",
+    );
+    return text.replace(pattern, (match) => `[secret:${redacted.get(match)}]`);
   };
 
   const scrubJson = (value: JsonValue): JsonValue => {
@@ -447,7 +517,7 @@ export default function (pi: ExtensionAPI) {
     if (value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) {
       let changed = false;
-      const next = value.map(item => {
+      const next = value.map((item) => {
         const cleaned = scrubJson(item);
         if (cleaned !== item) changed = true;
         return cleaned;
@@ -476,7 +546,8 @@ export default function (pi: ExtensionAPI) {
     if (isDecryptCommand(event.input.command)) {
       return {
         block: true,
-        reason: "Decrypting secrets in bash is blocked. Use load_secrets to store them without seeing them, then run_with_secrets, or show_secret to show them to the user.",
+        reason:
+          "Decrypting secrets in bash is blocked. Use load_secrets to store them without seeing them, then run_with_secrets, or show_secret to show them to the user.",
       };
     }
     return undefined;
@@ -496,9 +567,7 @@ export default function (pi: ExtensionAPI) {
     const structured = event.structuredContent !== undefined ? scrubJson(event.structuredContent) : undefined;
     if (structured !== event.structuredContent) changed = true;
     if (!changed) return undefined;
-    return event.structuredContent !== undefined
-      ? { content, structuredContent: structured }
-      : { content };
+    return event.structuredContent !== undefined ? { content, structuredContent: structured } : { content };
   });
 
   pi.on("session_shutdown", () => {
@@ -510,7 +579,8 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "ask_secret",
     label: "Ask Secret",
-    description: "Ask the user for a secret privately in a masked dialog. The value stays in memory for this session only; use run_with_secrets to access it as $NAME.",
+    description:
+      "Ask the user for a secret privately in a masked dialog. The value stays in memory for this session only; use run_with_secrets to access it as $NAME.",
     promptSnippet: "Ask the user for a secret in a masked dialog; stored in memory for run_with_secrets",
     promptGuidelines: ["Use ask_secret instead of asking the user to paste passwords, API keys, or tokens in chat."],
     parameters: Type.Object({
@@ -522,32 +592,45 @@ export default function (pi: ExtensionAPI) {
       const problem = validateName(params.name);
       if (problem) return textResult(problem, true);
       if (ctx.mode !== "tui") {
-        return textResult("Secret dialogs require an interactive Pi session. Subagents should ask their parent to handle them.", true);
+        return textResult(
+          "Secret dialogs require an interactive Pi session. Subagents should ask their parent to handle them.",
+          true,
+        );
       }
       const answer = await dialog(ctx, { mode: "ask", name: params.name, reason: params.reason }, signal);
       if (answer.cancelled || !answer.value) return textResult("Cancelled. No secret stored.");
       remember(params.name, answer.value);
-      return textResult(`${params.name} is available to run_with_secrets as $${params.name}. Its value was not returned to the assistant.`);
+      return textResult(
+        `${params.name} is available to run_with_secrets as $${params.name}. Its value was not returned to the assistant.`,
+      );
     },
   });
 
   pi.registerTool({
     name: "show_secret",
     label: "Show Secret",
-    description: "Show a stored secret or the output of a secret-producing command privately and copy it to the clipboard. No value is returned to the assistant.",
+    description:
+      "Show a stored secret or the output of a secret-producing command privately and copy it to the clipboard. No value is returned to the assistant.",
     promptSnippet: "Show a stored secret or secret-producing command output privately and copy it to the clipboard",
     promptGuidelines: ["Use show_secret instead of printing decrypted secrets or credentials in bash."],
     parameters: Type.Object({
       name: Type.String({ description: "Environment variable name / label for the secret" }),
       reason: Type.String({ description: "Short explanation of why the user is viewing it" }),
-      command: Type.Optional(Type.String({ description: "Shell command that prints the secret. Omit for a secret already stored this session." })),
+      command: Type.Optional(
+        Type.String({
+          description: "Shell command that prints the secret. Omit for a secret already stored this session.",
+        }),
+      ),
     }),
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const problem = validateName(params.name);
       if (problem) return textResult(problem, true);
       if (ctx.mode !== "tui") {
-        return textResult("Secret dialogs require an interactive Pi session. Subagents should ask their parent to handle them.", true);
+        return textResult(
+          "Secret dialogs require an interactive Pi session. Subagents should ask their parent to handle them.",
+          true,
+        );
       }
 
       let value: string;
@@ -557,13 +640,17 @@ export default function (pi: ExtensionAPI) {
         if (run.aborted) return textResult("Cancelled. No secret stored.");
         if (run.timedOut) return textResult("Command timed out; output was withheld.", true);
         if (run.exitCode !== 0) {
-          await dialog(ctx, {
-            mode: "show",
-            name: params.name,
-            reason: params.reason,
-            value: (run.stderr + run.stdout).trimEnd(),
-            error: true,
-          }, signal);
+          await dialog(
+            ctx,
+            {
+              mode: "show",
+              name: params.name,
+              reason: params.reason,
+              value: (run.stderr + run.stdout).trimEnd(),
+              error: true,
+            },
+            signal,
+          );
           return textResult("Command failed. Its output was shown privately; no secret was stored.", true);
         }
         value = run.stdout.replace(/\r?\n$/, "");
@@ -589,9 +676,12 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "load_secrets",
     label: "Load Secrets",
-    description: "Run a command that prints secrets, such as `sops decrypt --output-type json secrets.yaml`, and store them for run_with_secrets without returning them; only their names come back. Formats: json (nested keys join with _ in upper case, db.password gives DB_PASSWORD; text values only), dotenv (KEY=VALUE lines), raw (the whole output as one secret named `name`).",
+    description:
+      "Run a command that prints secrets, such as `sops decrypt --output-type json secrets.yaml`, and store them for run_with_secrets without returning them; only their names come back. Formats: json (nested keys join with _ in upper case, db.password gives DB_PASSWORD; text values only), dotenv (KEY=VALUE lines), raw (the whole output as one secret named `name`).",
     promptSnippet: "Decrypt secrets into this session's store without seeing them; returns only their names",
-    promptGuidelines: ["Use load_secrets to decrypt secrets (sops, age, chezmoi decrypt), then run_with_secrets with their $NAMEs. Load only the keys needed, for example with `sops decrypt --extract` or jq."],
+    promptGuidelines: [
+      "Use load_secrets to decrypt secrets (sops, age, chezmoi decrypt), then run_with_secrets with their $NAMEs. Load only the keys needed, for example with `sops decrypt --extract` or jq.",
+    ],
     parameters: Type.Object({
       command: Type.String({ description: "Shell command that prints the secrets" }),
       format: StringEnum(["json", "dotenv", "raw"] as const, { description: "How to read the output" }),
@@ -602,9 +692,13 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const run = await runShell(params.command, ctx.cwd, values, 120, signal);
       if (run.aborted) return textResult("Cancelled. Nothing stored.");
-      const failure = run.timedOut ? "The command timed out"
-        : run.exitCode !== 0 ? `The command failed with exit code ${run.exitCode}`
-        : run.truncated ? "The output was too large" : undefined;
+      const failure = run.timedOut
+        ? "The command timed out"
+        : run.exitCode !== 0
+          ? `The command failed with exit code ${run.exitCode}`
+          : run.truncated
+            ? "The output was too large"
+            : undefined;
       if (failure) {
         // Errors can quote secrets: the user sees them, the assistant doesn't.
         const errors = run.stderr.trim();
@@ -629,8 +723,9 @@ export default function (pi: ExtensionAPI) {
       }
       const skippedText = skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "";
       if (!loaded.length) return textResult(`Nothing stored.${skippedText}`, true);
-      let status = `Loaded ${loaded.map(name => `$${name}`).join(", ")} for run_with_secrets. Their values were not returned to the assistant.${skippedText}`;
-      if (short.length) status += ` Not redacted from outputs, being shorter than ${MIN_SCRUB_LENGTH} characters: ${short.join(", ")}.`;
+      let status = `Loaded ${loaded.map((name) => `$${name}`).join(", ")} for run_with_secrets. Their values were not returned to the assistant.${skippedText}`;
+      if (short.length)
+        status += ` Not redacted from outputs, being shorter than ${MIN_SCRUB_LENGTH} characters: ${short.join(", ")}.`;
       return textResult(status);
     },
   });
@@ -638,9 +733,12 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "run_with_secrets",
     label: "Run With Secrets",
-    description: "Run a shell command with this session's stored secrets as environment variables and redact them from stdout and stderr. Decryption commands are blocked here: use load_secrets.",
+    description:
+      "Run a shell command with this session's stored secrets as environment variables and redact them from stdout and stderr. Decryption commands are blocked here: use load_secrets.",
     promptSnippet: "Run a shell command with stored secrets as env vars and redact them from output",
-    promptGuidelines: ["Use run_with_secrets for commands that need stored $NAME secrets, from ask_secret or load_secrets."],
+    promptGuidelines: [
+      "Use run_with_secrets for commands that need stored $NAME secrets, from ask_secret or load_secrets.",
+    ],
     parameters: Type.Object({
       command: Type.String({ description: "Shell command to run" }),
       cwd: Type.Optional(Type.String({ description: "Working directory (defaults to session cwd)" })),
@@ -649,7 +747,10 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       // Redaction only knows stored values, so decrypted output would reach the assistant.
       if (isDecryptCommand(params.command)) {
-        return textResult("Decrypting in run_with_secrets is blocked: its output would reach the assistant. Use load_secrets, then pass the values as $NAME.", true);
+        return textResult(
+          "Decrypting in run_with_secrets is blocked: its output would reach the assistant. Use load_secrets, then pass the values as $NAME.",
+          true,
+        );
       }
       const timeout = Math.max(1, Math.min(params.timeout_seconds ?? 120, 120));
       const run = await runShell(params.command, params.cwd ?? ctx.cwd, values, timeout, signal);

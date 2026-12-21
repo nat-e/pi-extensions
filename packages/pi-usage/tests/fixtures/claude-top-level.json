@@ -1,0 +1,15 @@
+{
+  "five_hour": null,
+  "seven_day": {
+    "utilization": 92.0,
+    "utilization_precise": 91.3,
+    "resets_at": "2026-12-21T09:00:00+00:00",
+    "limit_dollars": null,
+    "used_dollars": null,
+    "remaining_dollars": null,
+    "locked_reason": null
+  },
+  "seven_day_oauth_apps": null,
+  "seven_day_opus": null,
+  "seven_day_sonnet": null
+}

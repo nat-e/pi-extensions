@@ -1,0 +1,6 @@
+{
+  "currentTier": { "id": "standard-tier", "name": "Antigravity" },
+  "allowedTiers": [{ "id": "standard-tier", "name": "Antigravity", "isDefault": true }],
+  "cloudaicompanionProject": "example-project-12345",
+  "gcpManaged": false
+}

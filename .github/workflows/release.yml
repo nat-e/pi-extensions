@@ -1,0 +1,52 @@
+name: Release
+
+# On main, release-please keeps a release pull request open per package with
+# unreleased feat: or fix: commits. Merging one tags the release, and this
+# workflow then publishes that package to npm with trusted publishing (OIDC):
+# the repo holds no npm token.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags and GitHub releases
+      issues: write # labels on release pull requests
+      pull-requests: write # release pull requests
+    outputs:
+      paths: ${{ steps.release.outputs.paths_released }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.paths && needs.release-please.outputs.paths != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    strategy:
+      matrix:
+        path: ${{ fromJSON(needs.release-please.outputs.paths) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      # CI doesn't run on release pull requests opened with GitHub's built-in token.
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm publish --provenance --no-git-checks
+        working-directory: ${{ matrix.path }}

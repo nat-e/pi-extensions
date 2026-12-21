@@ -11,6 +11,6 @@ Use the secrets tools (`ask_secret`, `show_secret`, `load_secrets`, `run_with_se
 - `run_with_secrets` runs a command with the stored secrets as `$NAME`.
 - Dialogs require interactive Pi; subagents must ask their parent to handle `ask_secret` and `show_secret`. Clipboard history and terminal recording may retain displayed values.
 - Nothing is preloaded from disk; only secrets entered, shown or loaded in the current session live in memory until the session closes, and those values are redacted from tool outputs.
-- Decryption (`sops -d`/`decrypt`/`exec-env`/`exec-file`, `age -d`, `chezmoi decrypt`/`cat`) is blocked in `bash` and `run_with_secrets`: use `load_secrets`. Redaction only catches exact values: do not print encoded or partial secrets.
+- Decryption commands (such as `sops decrypt` or `age -d`) are blocked in `bash` and `run_with_secrets`: use `load_secrets`. Redaction only catches exact values: do not print encoded or partial secrets.
 
 If the tools or required UI are unavailable, explain what is missing. Never request a secret in chat.

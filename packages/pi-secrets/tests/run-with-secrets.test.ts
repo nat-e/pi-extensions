@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -89,5 +89,18 @@ describe("run_with_secrets", () => {
     const result = await execute({ cwd: loop });
     assert.equal(result.content[0].text, `Can't open folder ${loop}: ELOOP`);
     assert.equal(result.isError, true);
+  });
+
+  // Root may enter any folder.
+  it("reports a folder it may not enter", { skip: process.getuid?.() === 0 }, async () => {
+    const locked = join(folder, "locked");
+    await mkdir(locked);
+    await chmod(locked, 0o000);
+    try {
+      const result = await execute({ cwd: locked });
+      assert.equal(result.content[0].text, `Can't open folder ${locked}: EACCES`);
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 });

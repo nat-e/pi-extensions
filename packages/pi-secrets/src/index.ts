@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { access, constants, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { type JsonValue, StringEnum } from "@earendil-works/pi-ai";
 import {
@@ -410,12 +410,15 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
 /** Returns why commands can't run in `folder`, or undefined when they can. */
 async function folderProblem(folder: string): Promise<string | undefined> {
   try {
-    if ((await stat(folder)).isDirectory()) return undefined;
+    if (!(await stat(folder)).isDirectory()) return `Folder not found: ${folder}`;
+    // A folder without search permission passes stat, then fails spawn with EACCES.
+    await access(folder, constants.X_OK);
+    return undefined;
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
-    if (code !== "ENOENT" && code !== "ENOTDIR") return `Can't open folder ${folder}: ${code ?? message}`;
+    if (code === "ENOENT" || code === "ENOTDIR") return `Folder not found: ${folder}`;
+    return `Can't open folder ${folder}: ${code ?? message}`;
   }
-  return `Folder not found: ${folder}`;
 }
 
 function runShell(

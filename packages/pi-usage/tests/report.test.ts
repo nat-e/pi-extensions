@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadReport, type ReportDeps, type UsageReport } from "../src/report.ts";
-import type { UsageService } from "../src/services/service.ts";
+import { TokenRejectedError, type UsageService } from "../src/services/service.ts";
 import type { UsageTarget } from "../src/targets.ts";
 
 const TOKEN = "secret-token-1234567890";
@@ -10,8 +10,8 @@ const TOKEN = "secret-token-1234567890";
 const service: UsageService = {
   name: "Claude",
   matchesBaseUrl: () => true,
-  rejectToken: (token) => (token.startsWith("api-key") ? "Signed in with an API key" : undefined),
   async fetchWindows(token, fetchJson) {
+    if (token.startsWith("api-key")) throw new TokenRejectedError(`Signed in with an API key: ${token}`);
     const body = (await fetchJson("https://usage.example.com/usage", {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
@@ -98,7 +98,7 @@ describe("loadReport", () => {
         { getProviderAuth: async () => ({ auth: {} }), fetch: answer(200, "{}") },
         LOGIN_EXPIRED.message,
       ],
-      ["a rejected token", fakeDeps(answer(200, "{}"), "api-key-123"), "Signed in with an API key"],
+      ["a rejected token", fakeDeps(answer(200, "{}"), "api-key-123"), "Signed in with an API key: …"],
       ["HTTP 401", fakeDeps(answer(401, `{"error":{"message":"bad token ${TOKEN}"}}`)), LOGIN_EXPIRED.message],
       [
         "HTTP 403 with error.message",

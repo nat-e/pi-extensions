@@ -4,7 +4,13 @@ import { describe, it } from "node:test";
 import { chatgpt, parseChatgptUsage } from "../src/services/chatgpt.ts";
 import { claude, parseClaudeUsage } from "../src/services/claude.ts";
 import { google, parseGoogleQuota, parseProjectId } from "../src/services/google.ts";
-import { type FetchJson, HttpError, type JsonRequest } from "../src/services/service.ts";
+import {
+  type FetchJson,
+  HttpError,
+  type JsonRequest,
+  TokenRejectedError,
+  type UsageService,
+} from "../src/services/service.ts";
 
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(new URL(`fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -22,6 +28,18 @@ function scriptedFetch(...answers: (unknown | Error)[]) {
   return { fetchJson, requests };
 }
 
+/** Returns why `service` rejects `token`, after checking it sent no request. */
+async function rejection(service: UsageService, token: string): Promise<string> {
+  const { fetchJson, requests } = scriptedFetch();
+  const error = await service.fetchWindows(token, fetchJson).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  assert.ok(error instanceof TokenRejectedError, `expected a rejection, got ${error}`);
+  assert.deepEqual(requests, []);
+  return error.message;
+}
+
 /** Returns a JWT-shaped token carrying `claims`, as ChatGPT's access tokens do. */
 function jwt(claims: object): string {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -36,9 +54,8 @@ describe("Claude", () => {
     assert.equal(claude.matchesBaseUrl("not a url"), false);
   });
 
-  it("rejects API keys", () => {
-    assert.equal(claude.rejectToken("sk-ant-oat01-abc"), undefined);
-    assert.match(claude.rejectToken("sk-ant-api03-abc") ?? "", /API key/);
+  it("rejects API keys before any request", async () => {
+    assert.match(await rejection(claude, "sk-ant-api03-abc"), /API key/);
   });
 
   it("reads the limits list first", () => {
@@ -92,12 +109,11 @@ describe("ChatGPT", () => {
     assert.equal(chatgpt.matchesBaseUrl("https://api.openai.com/v1"), false);
   });
 
-  it("needs the account ID in the token", () => {
-    assert.equal(chatgpt.rejectToken(token), undefined);
+  it("needs the account ID in the token before any request", async () => {
     const message = "Couldn't read the ChatGPT account from the login";
-    assert.equal(chatgpt.rejectToken(jwt({ sub: "user" })), message);
-    assert.equal(chatgpt.rejectToken("sk-proj-abc"), message);
-    assert.equal(chatgpt.rejectToken("a.!!!.b"), message);
+    assert.equal(await rejection(chatgpt, jwt({ sub: "user" })), message);
+    assert.equal(await rejection(chatgpt, "sk-proj-abc"), message);
+    assert.equal(await rejection(chatgpt, "a.!!!.b"), message);
   });
 
   it("sends the account ID from the token", async () => {
@@ -135,9 +151,8 @@ describe("Google", () => {
     assert.equal(google.matchesBaseUrl("https://generativelanguage.googleapis.com/v1beta"), false);
   });
 
-  it("rejects cortexkit's vault marker", () => {
-    assert.equal(google.rejectToken("ya29.token"), undefined);
-    assert.match(google.rejectToken("antigravity-vault-custody") ?? "", /vault/);
+  it("rejects cortexkit's vault marker before any request", async () => {
+    assert.match(await rejection(google, "antigravity-vault-custody"), /vault/);
   });
 
   it("reads the project, falling back to the default one", () => {

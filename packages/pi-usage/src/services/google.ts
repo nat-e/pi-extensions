@@ -6,6 +6,7 @@ import {
   hasHost,
   type JsonRequest,
   parseIsoTime,
+  TokenRejectedError,
   type UsageService,
   type UsageWindow,
   usageWindow,
@@ -26,9 +27,10 @@ const BUCKET_LABELS = new Map<unknown, UsageWindow["label"]>([
 export const google: UsageService = {
   name: "Google",
   matchesBaseUrl: (baseUrl) => hasHost(baseUrl, "cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"),
-  rejectToken: (token) =>
-    token === VAULT_MARKER ? "This login is kept in a vault, which doesn't share its token for usage" : undefined,
   async fetchWindows(token, fetchJson) {
+    if (token === VAULT_MARKER) {
+      throw new TokenRejectedError("This login is kept in a vault, which doesn't share its token for usage");
+    }
     const headers = { Authorization: `Bearer ${token}`, "User-Agent": antigravityUserAgent() };
     const project = parseProjectId(await loadCodeAssist(headers, fetchJson));
     const body = await fetchJson(`${DAILY_URL}/v1internal:retrieveUserQuotaSummary`, {

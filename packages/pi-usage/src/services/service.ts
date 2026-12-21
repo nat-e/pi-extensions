@@ -25,12 +25,15 @@ export type FetchJson = (url: string, request: JsonRequest) => Promise<unknown>;
 
 /** A subscription service whose limits /usage can read. */
 export interface UsageService {
-  name: "Claude" | "ChatGPT" | "Google";
+  name: string;
   /** Whether a model's base URL points at this service. */
   matchesBaseUrl(baseUrl: string): boolean;
-  /** Returns why this token can't read usage, such as an API key, or undefined. */
-  rejectToken(token: string): string | undefined;
-  /** Requests the limits; returns no windows when the response has none it knows. */
+  /**
+   * Requests the limits; returns no windows when the response has none it knows.
+   *
+   * Throws TokenRejectedError, before any request, for a token that can't read
+   * usage, such as an API key.
+   */
   fetchWindows(token: string, fetchJson: FetchJson): Promise<UsageWindow[]>;
 }
 
@@ -45,6 +48,14 @@ export class HttpError extends Error {
     this.name = "HttpError";
     this.status = status;
     this.detail = detail;
+  }
+}
+
+/** A token that can't read usage; the message says why. */
+export class TokenRejectedError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "TokenRejectedError";
   }
 }
 

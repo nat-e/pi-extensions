@@ -1,4 +1,4 @@
-import { asObject, hasHost, type UsageService, type UsageWindow, usageWindow } from "./service.ts";
+import { asObject, hasHost, TokenRejectedError, type UsageService, type UsageWindow, usageWindow } from "./service.ts";
 
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const WINDOW_LABELS = new Map<number, UsageWindow["label"]>([
@@ -10,12 +10,12 @@ const WINDOW_LABELS = new Map<number, UsageWindow["label"]>([
 export const chatgpt: UsageService = {
   name: "ChatGPT",
   matchesBaseUrl: (baseUrl) => hasHost(baseUrl, "chatgpt.com"),
-  rejectToken: (token) =>
-    readAccountId(token) === undefined ? "Couldn't read the ChatGPT account from the login" : undefined,
   async fetchWindows(token, fetchJson) {
+    const accountId = readAccountId(token);
+    if (accountId === undefined) throw new TokenRejectedError("Couldn't read the ChatGPT account from the login");
     const body = await fetchJson(USAGE_URL, {
       method: "GET",
-      headers: { Authorization: `Bearer ${token}`, "ChatGPT-Account-Id": readAccountId(token) ?? "" },
+      headers: { Authorization: `Bearer ${token}`, "ChatGPT-Account-Id": accountId },
     });
     return parseChatgptUsage(body);
   },

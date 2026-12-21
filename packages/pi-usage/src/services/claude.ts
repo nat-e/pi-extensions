@@ -3,6 +3,7 @@ import {
   asObjects,
   hasHost,
   parseIsoTime,
+  TokenRejectedError,
   type UsageService,
   type UsageWindow,
   usageWindow,
@@ -14,9 +15,10 @@ const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const claude: UsageService = {
   name: "Claude",
   matchesBaseUrl: (baseUrl) => hasHost(baseUrl, "api.anthropic.com"),
-  rejectToken: (token) =>
-    token.startsWith("sk-ant-oat") ? undefined : "Signed in with an API key, which has no subscription limits",
   async fetchWindows(token, fetchJson) {
+    if (!token.startsWith("sk-ant-oat")) {
+      throw new TokenRejectedError("Signed in with an API key, which has no subscription limits");
+    }
     const body = await fetchJson(USAGE_URL, {
       method: "GET",
       headers: {

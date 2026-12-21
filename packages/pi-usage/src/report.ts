@@ -1,6 +1,6 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { replaceControlCharacters } from "@earendil-works/pi-tui";
-import { asObject, type FetchJson, HttpError, type UsageWindow } from "./services/service.ts";
+import { asObject, type FetchJson, HttpError, TokenRejectedError, type UsageWindow } from "./services/service.ts";
 import type { UsageTarget } from "./targets.ts";
 
 /** The state of one target's section in the overlay. */
@@ -26,7 +26,7 @@ const MAX_MESSAGE_LENGTH = 100;
  */
 export async function loadReport(target: UsageTarget, deps: ReportDeps, signal: AbortSignal): Promise<UsageReport> {
   const { service, piProvider } = target;
-  const loginExpired: UsageReport = { status: "error", message: `Login expired: run /login ${piProvider}` };
+  const loginExpired: UsageReport = { status: "error", message: loginExpiredMessage(piProvider) };
 
   // Resolving the login renews an expired token, which throws when renewal fails.
   let token: string | undefined;
@@ -36,16 +36,13 @@ export async function loadReport(target: UsageTarget, deps: ReportDeps, signal: 
     return loginExpired;
   }
   if (!token) return loginExpired;
-  const rejection = service.rejectToken(token);
-  if (rejection) return { status: "error", message: rejection };
 
   let windows: UsageWindow[];
   try {
     windows = await service.fetchWindows(token, guardedFetchJson(deps.fetch, signal));
   } catch (error) {
-    if (error instanceof HttpError && error.status === 401) return loginExpired;
     // Scrubbing before shortening, so no part of the token survives.
-    const message = describeFailure(error, service.name).replaceAll(token, "…");
+    const message = describeFailure(error, target).replaceAll(token, "…");
     return {
       status: "error",
       message: message.length > MAX_MESSAGE_LENGTH ? `${message.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : message,
@@ -108,15 +105,20 @@ function errorDetail(text: string): string | undefined {
   return typeof detail === "string" ? replaceControlCharacters(detail).replace(/\s+/g, " ").trim() : undefined;
 }
 
-function describeFailure(error: unknown, serviceName: string): string {
-  if (error instanceof UnreachableError) return error.message;
+function loginExpiredMessage(piProvider: string): string {
+  return `Login expired: run /login ${piProvider}`;
+}
+
+function describeFailure(error: unknown, { service, piProvider }: UsageTarget): string {
+  if (error instanceof TokenRejectedError || error instanceof UnreachableError) return error.message;
   if (error instanceof HttpError) {
+    if (error.status === 401) return loginExpiredMessage(piProvider);
     if (error.status === 403) return error.detail ?? "Access denied (403)";
     if (error.status === 429) return "Rate-limited, try again in a minute";
-    return `${serviceName} answered with an error (${error.status})`;
+    return `${service.name} answered with an error (${error.status})`;
   }
   // Invalid JSON, or a response the parser didn't expect.
-  return `Unexpected response from ${serviceName}`;
+  return `Unexpected response from ${service.name}`;
 }
 
 function labelOrder(window: UsageWindow): number {

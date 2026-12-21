@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { type JsonValue, StringEnum } from "@earendil-works/pi-ai";
 import {
@@ -753,7 +754,11 @@ export default function (pi: ExtensionAPI) {
         );
       }
       const timeout = Math.max(1, Math.min(params.timeout_seconds ?? 120, 120));
-      const run = await runShell(params.command, params.cwd ?? ctx.cwd, values, timeout, signal);
+      const cwd = params.cwd ?? ctx.cwd;
+      // Spawn reports a missing folder as a missing shell: `spawn /bin/bash ENOENT`.
+      const folder = await stat(cwd).catch(() => undefined);
+      if (!folder?.isDirectory()) return textResult(`Folder not found: ${cwd}`, true);
+      const run = await runShell(params.command, cwd, values, timeout, signal);
       if (run.aborted) return textResult("Command aborted.", true);
       if (run.timedOut) return textResult("Command timed out; partial output was withheld.", true);
       const output = scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`).slice(0, MAX_OUTPUT_CHARS);

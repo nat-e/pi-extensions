@@ -11,6 +11,12 @@ const BAR_WIDTH = 20;
 const MIN_BAR_WIDTH = 5;
 const LABEL_WIDTH = 8;
 const PERCENT_WIDTH = "100% used".length;
+/** The space between a row's label and its bar, or its percentage when the bar is hidden. */
+const LABEL_GAP = " ";
+/** The space between a row's bar and its percentage. */
+const BAR_GAP = "  ";
+/** The space between a row's percentage and its reset time. */
+const RESET_GAP = "   ";
 const PADDING = "  ";
 const MINUTE_MS = 60_000;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -55,10 +61,11 @@ export class UsageOverlay implements Component {
       return `${edge("│")}${PADDING}${shown}${fill}${PADDING}${edge("│")}`;
     };
 
-    // The rule fills what the corners and labels leave: "╭─ Usage " and "╮", "╰" and " Esc close ─╯".
-    const rule = (labelsWidth: number) => "─".repeat(Math.max(0, width - labelsWidth));
-    const top = edge("╭─ ") + this.theme.bold(this.theme.fg("accent", "Usage")) + edge(` ${rule(10)}╮`);
-    const bottom = edge(`╰${rule(14)}`) + this.theme.fg("dim", " Esc close") + edge(" ─╯");
+    // A border line's rule fills the width its two ends leave.
+    const border = (left: string, right: string) =>
+      left + edge("─".repeat(Math.max(0, width - visibleWidth(left + right)))) + right;
+    const top = border(edge("╭─ ") + this.theme.bold(this.theme.fg("accent", "Usage")) + edge(" "), edge("╮"));
+    const bottom = border(edge("╰"), this.theme.fg("dim", " Esc close") + edge(" ─╯"));
     const lines = [top, row(""), ...this.body(contentWidth).map(row), bottom];
     return lines.map((line) => truncateToWidth(line, width, ""));
   }
@@ -93,7 +100,12 @@ export class UsageOverlay implements Component {
     }
     // One bar width for every row keeps the columns aligned. The bar shrinks first on narrow panes.
     const widestReset = Math.max(0, ...[...resets.values()].map((reset) => reset.length));
-    const fixedWidth = LABEL_WIDTH + 1 + 2 + PERCENT_WIDTH + (widestReset > 0 ? 3 + widestReset : 0);
+    const fixedWidth =
+      LABEL_WIDTH +
+      LABEL_GAP.length +
+      BAR_GAP.length +
+      PERCENT_WIDTH +
+      (widestReset > 0 ? RESET_GAP.length + widestReset : 0);
     const barWidth = width - fixedWidth >= MIN_BAR_WIDTH ? Math.min(BAR_WIDTH, width - fixedWidth) : 0;
 
     return this.options.titles.flatMap((title, index) => {
@@ -113,9 +125,10 @@ export class UsageOverlay implements Component {
     const percent = `${window.usedPercent}% used`.padStart(PERCENT_WIDTH);
     return [
       window.label.padEnd(LABEL_WIDTH),
-      barWidth > 0 ? ` ${bar}  ` : " ",
+      LABEL_GAP,
+      barWidth > 0 ? bar + BAR_GAP : "",
       percent,
-      reset ? `   ${reset}` : "",
+      reset ? RESET_GAP + reset : "",
     ].join("");
   }
 }

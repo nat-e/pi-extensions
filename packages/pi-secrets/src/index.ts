@@ -1,11 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { basename } from "node:path";
-import { StringEnum, type JsonValue } from "@earendil-works/pi-ai";
+import { type JsonValue, StringEnum } from "@earendil-works/pi-ai";
 import {
-  getShellConfig,
-  isToolCallEventType,
   type ExtensionAPI,
   type ExtensionContext,
+  getShellConfig,
+  isToolCallEventType,
 } from "@earendil-works/pi-coding-agent";
 import {
   CURSOR_MARKER,
@@ -119,7 +119,7 @@ function splitShellCommands(command: string): Token[][] {
     }
     if (ch === ")") {
       pushSegment();
-      if (quoteStack.length) quote = quoteStack.pop()!;
+      if (quoteStack.length) quote = quoteStack.pop() ?? null;
       continue;
     }
     if (ch === ";" || ch === "\n" || ch === "|" || ch === "&" || ch === "(") {
@@ -274,12 +274,11 @@ function parseSecrets(
 }
 
 function literal(value: string): string {
-  return value
-    .replace(/\t/g, "    ")
-    .replace(
-      /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,
-      (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`,
-    );
+  return value.replace(/\t/g, "    ").replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: escapes control characters so the terminal can't act on them.
+    /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,
+    (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`,
+  );
 }
 
 async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSignal): Promise<Answer> {
@@ -320,7 +319,7 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
               edge("│") +
               fill("  ") +
               fill(shown) +
-              fill(" ".repeat(Math.max(0, inner - visibleWidth(shown))) + "  ") +
+              fill(`${" ".repeat(Math.max(0, inner - visibleWidth(shown)))}  `) +
               edge("│")
             );
           };
@@ -386,6 +385,7 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
               cursor = 0;
             } else {
               const printable = decodeKittyPrintable(data) ?? data;
+              // biome-ignore lint/suspicious/noControlCharactersInRegex: keeps control characters out of the secret.
               if (!/[\x00-\x1f\x7f-\x9f]/.test(printable)) insert(printable);
             }
           } else if (matchesKey(data, "up")) scroll--;

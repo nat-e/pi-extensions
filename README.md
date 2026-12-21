@@ -1,3 +1,27 @@
 # pi-extensions
 
 Extensions for the [Pi](https://pi.dev) coding agent, published to npm under `@nat-e`.
+
+| Package | What it adds |
+|---|---|
+| [`@nat-e/pi-usage`](packages/pi-usage) | A `/usage` command that shows how much of your Claude, ChatGPT and Google (Antigravity) subscription limits you've used. |
+| [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets without their values entering the conversation. |
+
+Install one with `pi install npm:@nat-e/<package>`.
+
+## Development
+
+Needs Node 26 and pnpm 11.
+
+```bash
+pnpm install
+pnpm lint        # Biome
+pnpm typecheck   # tsc --noEmit
+pnpm test        # node --test
+```
+
+The packages ship their TypeScript source, which Pi loads without a build. Try a package in place with `pi -e ./packages/<package>`.
+
+## Releases
+
+Commit with [Conventional Commits](https://www.conventionalcommits.org): `feat:` and `fix:` commits that touch a package open a release pull request for that package. Merging it tags the release and publishes the package to npm from GitHub Actions, with npm trusted publishing and provenance.

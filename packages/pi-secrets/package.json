@@ -1,0 +1,45 @@
+{
+  "name": "@nat-e/pi-secrets",
+  "version": "0.1.0",
+  "description": "Pi tools to enter, show and use secrets without putting their values into the conversation",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nat-e/pi-extensions.git",
+    "directory": "packages/pi-secrets"
+  },
+  "homepage": "https://github.com/nat-e/pi-extensions/tree/main/packages/pi-secrets#readme",
+  "files": [
+    "src",
+    "skills",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typebox": "1.4.10"
+  }
+}

@@ -1,0 +1,6 @@
+packages:
+  - packages/*
+
+# protobufjs's postinstall only prints a notice; the Pi packages are for type-checking only.
+allowBuilds:
+  protobufjs: false

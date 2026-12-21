@@ -406,6 +406,18 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
   );
 }
 
+// Spawn reports an unusable folder as a missing shell: `spawn /bin/bash ENOENT`.
+/** Returns why commands can't run in `folder`, or undefined when they can. */
+async function folderProblem(folder: string): Promise<string | undefined> {
+  try {
+    if ((await stat(folder)).isDirectory()) return undefined;
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return `Can't open folder ${folder}: ${code ?? message}`;
+  }
+  return `Folder not found: ${folder}`;
+}
+
 function runShell(
   command: string,
   cwd: string,
@@ -755,9 +767,8 @@ export default function (pi: ExtensionAPI) {
       }
       const timeout = Math.max(1, Math.min(params.timeout_seconds ?? 120, 120));
       const cwd = params.cwd ?? ctx.cwd;
-      // Spawn reports a missing folder as a missing shell: `spawn /bin/bash ENOENT`.
-      const folder = await stat(cwd).catch(() => undefined);
-      if (!folder?.isDirectory()) return textResult(`Folder not found: ${cwd}`, true);
+      const problem = await folderProblem(cwd);
+      if (problem) return textResult(problem, true);
       const run = await runShell(params.command, cwd, values, timeout, signal);
       if (run.aborted) return textResult("Command aborted.", true);
       if (run.timedOut) return textResult("Command timed out; partial output was withheld.", true);

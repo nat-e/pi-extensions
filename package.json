@@ -10,11 +10,14 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"packages/*/tests/**/*.test.ts\""
+    "test": "node --test \"packages/*/tests/**/*.test.ts\"",
+    "eval:secrets": "PROMPTFOO_DISABLE_TELEMETRY=1 promptfoo eval -c packages/pi-secrets/evals/promptfooconfig.yaml --no-cache --no-share --repeat 3",
+    "eval:view": "PROMPTFOO_DISABLE_TELEMETRY=1 promptfoo view"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/node": "26.6.12",
+    "promptfoo": "0.128.0",
     "typescript": "7.1.2"
   }
 }

@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/*.md"]
+    "includes": ["**", "!**/*.md", "!packages/pi-secrets/evals/fixtures"]
   },
   "formatter": {
     "indentStyle": "space",

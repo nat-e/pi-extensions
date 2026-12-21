@@ -2,5 +2,7 @@ packages:
   - packages/*
 
 # protobufjs's postinstall only prints a notice; the Pi packages are for type-checking only.
+# esbuild's postinstall only checks its platform binary, which installs without it.
 allowBuilds:
+  esbuild: false
   protobufjs: false

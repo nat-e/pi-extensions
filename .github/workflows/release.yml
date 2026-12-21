@@ -22,23 +22,35 @@ jobs:
       issues: write # labels on release pull requests
       pull-requests: write # release pull requests
     outputs:
-      paths: ${{ steps.release.outputs.paths_released }}
+      releases: ${{ steps.releases.outputs.releases }}
     steps:
       - id: release
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+      # A run can pick up a release pull request merged by a later push, so each
+      # package is published from the commit its release tagged, not this run's.
+      - id: releases
+        env:
+          OUTPUTS: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          releases=$(jq -c '. as $outputs | .paths_released // "[]" | fromjson
+            | map({path: ., ref: ($outputs[. + "--sha"] // error("no commit for \(.)"))})' <<< "$OUTPUTS")
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: release-please
-    if: needs.release-please.outputs.paths && needs.release-please.outputs.paths != '[]'
+    if: needs.release-please.outputs.releases != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write # npm trusted publishing and provenance
     strategy:
+      fail-fast: false
       matrix:
-        path: ${{ fromJSON(needs.release-please.outputs.paths) }}
+        release: ${{ fromJSON(needs.release-please.outputs.releases) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.release.ref }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -49,4 +61,4 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm publish --provenance --no-git-checks
-        working-directory: ${{ matrix.path }}
+        working-directory: ${{ matrix.release.path }}

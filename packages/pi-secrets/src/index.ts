@@ -1,10 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { access, constants, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { type JsonValue, StringEnum } from "@earendil-works/pi-ai";
+import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ExtensionAPI,
   type ExtensionContext,
+  type ExtensionUIContext,
   getShellConfig,
   isToolCallEventType,
 } from "@earendil-works/pi-coding-agent";
@@ -18,8 +19,17 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { enterVault, type Membership, MIN_SCRUB_LENGTH } from "./vault.ts";
 
-type Request = { mode: "ask" | "show"; name: string; reason?: string; value?: string; error?: boolean };
+type Request = {
+  mode: "ask" | "show";
+  name: string;
+  reason?: string;
+  value?: string;
+  error?: boolean;
+  /** Whether a subagent asked for the dialog. */
+  subagent?: boolean;
+};
 type Answer = { value?: string; shown?: boolean; copied?: boolean; cancelled?: boolean };
 type ShellResult = {
   exitCode: number;
@@ -35,14 +45,12 @@ type Format = "json" | "dotenv" | "raw";
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED =
   /^(PATH|HOME|SHELL|USER|LOGNAME|PWD|OLDPWD|IFS|ENV|BASH_ENV|ZDOTDIR|TMPDIR|TERM|CDPATH|FPATH|PS[1-4]|PROMPT_COMMAND|(LD|DYLD|GIT|BASH_FUNC|PI)_.*)$/;
-const MIN_SCRUB_LENGTH = 4;
-const MIN_LINE_SCRUB_LENGTH = 16;
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_CHARS = 100_000;
 const SHELL_WRAPPERS = new Set(["sudo", "command", "exec", "env", "time", "nice", "nohup"]);
 const SUBSHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const NO_TERMINAL = "Secret dialogs require an interactive Pi session.";
+const MAIN_SESSION_ENDED = "The main session has ended; nothing was stored.";
 
 function validateName(name: string): string | undefined {
   if (!NAME.test(name)) return "Use a valid environment variable name.";
@@ -282,19 +290,29 @@ function literal(value: string): string {
   );
 }
 
-async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSignal): Promise<Answer> {
+async function dialog(ui: ExtensionUIContext, request: Request, signal?: AbortSignal): Promise<Answer> {
   const asking = request.mode === "ask";
   const copied = !asking && !request.error ? await copy(request.value ?? "", signal) : false;
   if (signal?.aborted) return { cancelled: true };
-  return ctx.ui.custom<Answer>(
+  return ui.custom<Answer>(
     (tui, theme, keybindings, done) => {
       let characters: string[] = [];
       let cursor = 0;
       let paste: string | undefined;
       let scroll = 0;
       let focused = false;
-      const close = () => done(asking ? { cancelled: true } : { shown: true, copied });
-      const abort = () => done({ cancelled: true });
+      let settled = false;
+      const settle = (answer: Answer) => {
+        if (settled) return;
+        settled = true;
+        done(answer);
+      };
+      const close = () => {
+        settle(asking ? { cancelled: true } : { shown: true, copied });
+      };
+      const abort = () => {
+        settle({ cancelled: true });
+      };
       signal?.addEventListener("abort", abort, { once: true });
       const insert = (text: string) => {
         const added = Array.from(text.replace(/\0/g, ""));
@@ -334,6 +352,7 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
           const maxHeight = Math.max(1, Math.min(Math.floor(tui.terminal.rows * 0.9), tui.terminal.rows - 2));
           const header = [
             ...text(theme.bold(theme.fg(request.error ? "error" : "accent", literal(request.name)))),
+            ...(request.subagent ? text(theme.fg("warning", "Requested by a subagent")) : []),
             ...(request.reason ? text(theme.fg("muted", literal(request.reason))) : []),
           ].slice(0, Math.max(1, maxHeight - footer.length - 5));
           const height = Math.max(1, maxHeight - header.length - footer.length - 4);
@@ -370,8 +389,11 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
           } else if (keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
             close();
           } else if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
-            if (asking) done(characters.length ? { value: characters.join("") } : { cancelled: true });
-            else close();
+            if (asking) {
+              settle(characters.length ? { value: characters.join("") } : { cancelled: true });
+            } else {
+              close();
+            }
           } else if (asking) {
             if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
               if (cursor > 0) characters.splice(--cursor, 1);
@@ -398,6 +420,8 @@ async function dialog(ctx: ExtensionContext, request: Request, signal?: AbortSig
           signal?.removeEventListener("abort", abort);
           characters = [];
           paste = undefined;
+          // On /reload, Pi removes the dialog without waiting for an answer.
+          settle({ cancelled: true });
         },
       };
       return component;
@@ -424,7 +448,7 @@ async function folderProblem(folder: string): Promise<string | undefined> {
 function runShell(
   command: string,
   cwd: string,
-  secrets: Map<string, string>,
+  secrets: Record<string, string>,
   timeoutSeconds: number,
   signal?: AbortSignal,
 ): Promise<ShellResult> {
@@ -434,7 +458,7 @@ function runShell(
       return;
     }
     const { shell, args } = getShellConfig();
-    const env = { ...process.env, ...Object.fromEntries(secrets) };
+    const env = { ...process.env, ...secrets };
     const child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
@@ -494,61 +518,21 @@ function runShell(
 }
 
 export default function (pi: ExtensionAPI) {
-  // Secrets entered, shown or loaded during this session only (nothing preloaded from disk).
-  const values = new Map<string, string>();
-  // Every value stored this session stays redacted, even after its name gets a new value.
-  const redacted = new Map<string, string>();
-  let pattern: RegExp | undefined;
-
-  const remember = (name: string, value: string) => {
-    values.set(name, value);
-    // The lines of a multi-line value, such as a PEM key, stay redacted when output reflows it.
-    const lines = value.includes("\n")
-      ? value
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => line.length >= MIN_LINE_SCRUB_LENGTH)
-      : [];
-    for (const part of [value, ...lines]) {
-      if (part.length >= MIN_SCRUB_LENGTH) redacted.set(part, name);
-    }
-    pattern = undefined;
+  // Kept after the session ends: a command still finishing needs its output redacted.
+  let membership: Membership | undefined;
+  // Returns this session's place in its vault, entering on first use: SDK sessions may emit no session_start.
+  const session = (ctx: ExtensionContext): Membership => {
+    membership ??= enterVault(ctx);
+    return membership;
   };
 
-  // One pass, longest value first, so a value never matches inside another's placeholder.
-  const scrub = (text: string): string => {
-    if (redacted.size === 0 || text.length < MIN_SCRUB_LENGTH) return text;
-    pattern ??= new RegExp(
-      [...redacted.keys()]
-        .sort((a, b) => b.length - a.length)
-        .map(escapeRegExp)
-        .join("|"),
-      "g",
-    );
-    return text.replace(pattern, (match) => `[secret:${redacted.get(match)}]`);
-  };
+  pi.on("session_start", (_event, ctx) => {
+    session(ctx);
+  });
 
-  const scrubJson = (value: JsonValue): JsonValue => {
-    if (typeof value === "string") return scrub(value);
-    if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) {
-      let changed = false;
-      const next = value.map((item) => {
-        const cleaned = scrubJson(item);
-        if (cleaned !== item) changed = true;
-        return cleaned;
-      });
-      return changed ? next : value;
-    }
-    let changed = false;
-    const next: Record<string, JsonValue> = {};
-    for (const [k, v] of Object.entries(value)) {
-      const cleaned = scrubJson(v);
-      if (cleaned !== v) changed = true;
-      next[k] = cleaned;
-    }
-    return changed ? next : value;
-  };
+  pi.on("session_shutdown", (_event, ctx) => {
+    session(ctx).leave();
+  });
 
   const textResult = (text: string, isError = false) => ({
     content: [{ type: "text" as const, text }],
@@ -569,34 +553,28 @@ export default function (pi: ExtensionAPI) {
     return undefined;
   });
 
-  // Redact any secrets entered/shown in this session from tool results.
-  pi.on("tool_result", (event) => {
-    if (redacted.size === 0) return undefined;
+  // Hide every stored secret, whichever agent stored it, from tool results.
+  pi.on("tool_result", (event, ctx) => {
+    const { vault } = session(ctx);
     let changed = false;
     const content = event.content.map((item) => {
       if (item.type !== "text") return item;
-      const cleaned = scrub(item.text);
+      const cleaned = vault.scrub(item.text);
       if (cleaned === item.text) return item;
       changed = true;
       return { ...item, text: cleaned };
     });
-    const structured = event.structuredContent !== undefined ? scrubJson(event.structuredContent) : undefined;
+    const structured = event.structuredContent !== undefined ? vault.scrub(event.structuredContent) : undefined;
     if (structured !== event.structuredContent) changed = true;
     if (!changed) return undefined;
     return event.structuredContent !== undefined ? { content, structuredContent: structured } : { content };
-  });
-
-  pi.on("session_shutdown", () => {
-    values.clear();
-    redacted.clear();
-    pattern = undefined;
   });
 
   pi.registerTool({
     name: "ask_secret",
     label: "Ask Secret",
     description:
-      "Ask the user for a secret privately in a masked dialog. The value stays in memory for this session only; use run_with_secrets to access it as $NAME.",
+      "Ask the user for a secret privately in a masked dialog. The value stays in memory until the main session ends, shared with its subagents; use run_with_secrets to access it as $NAME.",
     promptSnippet: "Ask the user for a secret in a masked dialog; stored in memory for run_with_secrets",
     promptGuidelines: ["Use ask_secret instead of asking the user to paste passwords, API keys, or tokens in chat."],
     parameters: Type.Object({
@@ -607,17 +585,16 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const problem = validateName(params.name);
       if (problem) return textResult(problem, true);
-      if (ctx.mode !== "tui") {
-        return textResult(
-          "Secret dialogs require an interactive Pi session. Subagents should ask their parent to handle them.",
-          true,
-        );
-      }
-      const answer = await dialog(ctx, { mode: "ask", name: params.name, reason: params.reason }, signal);
-      if (answer.cancelled || !answer.value) return textResult("Cancelled. No secret stored.");
-      remember(params.name, answer.value);
+      const { vault, joined } = session(ctx);
+      if (!vault.hasTerminal) return textResult(NO_TERMINAL, true);
+
+      const request: Request = { mode: "ask", name: params.name, reason: params.reason, subagent: joined };
+      const answer = await vault.withTerminal((ui, stop) => dialog(ui, request, stop), signal);
+      if (!answer?.value) return textResult("Cancelled. No secret stored.");
+      const stored = vault.store(params.name, answer.value);
+      if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
       return textResult(
-        `${params.name} is available to run_with_secrets as $${params.name}. Its value was not returned to the assistant.`,
+        `${params.name} is available to run_with_secrets as $${params.name}${stored === "replaced" ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`,
       );
     },
   });
@@ -626,7 +603,7 @@ export default function (pi: ExtensionAPI) {
     name: "show_secret",
     label: "Show Secret",
     description:
-      "Show a stored secret or the output of a secret-producing command privately and copy it to the clipboard. No value is returned to the assistant.",
+      "Show a stored secret or the output of a secret-producing command privately and copy it to the clipboard. No value is returned to the assistant. A secret it captures is shared with the main session and its subagents.",
     promptSnippet: "Show a stored secret or secret-producing command output privately and copy it to the clipboard",
     promptGuidelines: ["Use show_secret instead of printing decrypted secrets or credentials in bash."],
     parameters: Type.Object({
@@ -634,7 +611,7 @@ export default function (pi: ExtensionAPI) {
       reason: Type.String({ description: "Short explanation of why the user is viewing it" }),
       command: Type.Optional(
         Type.String({
-          description: "Shell command that prints the secret. Omit for a secret already stored this session.",
+          description: "Shell command that prints the secret. Omit for a secret already stored.",
         }),
       ),
     }),
@@ -642,59 +619,54 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const problem = validateName(params.name);
       if (problem) return textResult(problem, true);
-      if (ctx.mode !== "tui") {
-        return textResult(
-          "Secret dialogs require an interactive Pi session. Subagents should ask their parent to handle them.",
-          true,
-        );
-      }
+      const { vault, joined } = session(ctx);
+      if (!vault.hasTerminal) return textResult(NO_TERMINAL, true);
+      const show = (request: Request) =>
+        vault.withTerminal((ui, stop) => dialog(ui, { ...request, subagent: joined }, stop), signal);
 
       let value: string;
       let captured = false;
       if (params.command) {
-        const run = await runShell(params.command, ctx.cwd, values, 120, signal);
+        const run = await runShell(params.command, ctx.cwd, vault.env(), 120, signal);
         if (run.aborted) return textResult("Cancelled. No secret stored.");
         if (run.timedOut) return textResult("Command timed out; output was withheld.", true);
         if (run.exitCode !== 0) {
-          await dialog(
-            ctx,
-            {
-              mode: "show",
-              name: params.name,
-              reason: params.reason,
-              value: (run.stderr + run.stdout).trimEnd(),
-              error: true,
-            },
-            signal,
-          );
+          await show({
+            mode: "show",
+            name: params.name,
+            reason: params.reason,
+            value: (run.stderr + run.stdout).trimEnd(),
+            error: true,
+          });
           return textResult("Command failed. Its output was shown privately; no secret was stored.", true);
         }
         value = run.stdout.replace(/\r?\n$/, "");
         captured = true;
       } else {
-        const stored = values.get(params.name);
+        const stored = vault.get(params.name);
         if (stored === undefined) {
           return textResult("Secret is not known; supply a command to show it privately.", true);
         }
         value = stored;
       }
 
-      const answer = await dialog(ctx, { mode: "show", name: params.name, reason: params.reason, value }, signal);
-      if (answer.cancelled) return textResult("Cancelled. No secret stored.");
-      if (captured && value) remember(params.name, value);
-      let status = `${params.name} was shown privately${captured ? ` and is available to run_with_secrets as $${params.name}` : ""}. Its value was not returned to the assistant.`;
+      const answer = await show({ mode: "show", name: params.name, reason: params.reason, value });
+      if (!answer || answer.cancelled) return textResult("Cancelled. No secret stored.");
+      const result = captured && value ? vault.store(params.name, value) : undefined;
+      if (result === "closed") return textResult(MAIN_SESSION_ENDED, true);
+      let status = `${params.name} was shown privately${captured ? ` and is available to run_with_secrets as $${params.name}` : ""}${result === "replaced" ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`;
       if (answer.copied === false) status += " Clipboard copy failed.";
       return textResult(status);
     },
   });
 
-  // No dialog: subagents and non-interactive sessions can load secrets too.
+  // No dialog: sessions without a terminal can load secrets too.
   pi.registerTool({
     name: "load_secrets",
     label: "Load Secrets",
     description:
-      "Run a command that prints secrets, such as `sops decrypt --output-type json secrets.yaml`, and store them for run_with_secrets without returning them; only their names come back. Formats: json (nested keys join with _ in upper case, db.password gives DB_PASSWORD; text values only), dotenv (KEY=VALUE lines), raw (the whole output as one secret named `name`).",
-    promptSnippet: "Decrypt secrets into this session's store without seeing them; returns only their names",
+      "Run a command that prints secrets, such as `sops decrypt --output-type json secrets.yaml`, and store them for run_with_secrets without returning them; only their names come back. The main session and its subagents share them. Formats: json (nested keys join with _ in upper case, db.password gives DB_PASSWORD; text values only), dotenv (KEY=VALUE lines), raw (the whole output as one secret named `name`).",
+    promptSnippet: "Decrypt secrets into the shared store without seeing them; returns only their names",
     promptGuidelines: [
       "Use load_secrets to decrypt secrets (sops, age, chezmoi decrypt), then run_with_secrets with their $NAMEs. Load only the keys needed, for example with `sops decrypt --extract` or jq.",
     ],
@@ -706,7 +678,8 @@ export default function (pi: ExtensionAPI) {
     }),
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const run = await runShell(params.command, ctx.cwd, values, 120, signal);
+      const { vault } = session(ctx);
+      const run = await runShell(params.command, ctx.cwd, vault.env(), 120, signal);
       if (run.aborted) return textResult("Cancelled. Nothing stored.");
       const failure = run.timedOut
         ? "The command timed out"
@@ -718,13 +691,14 @@ export default function (pi: ExtensionAPI) {
       if (failure) {
         // Errors can quote secrets: the user sees them, the assistant doesn't.
         const errors = run.stderr.trim();
-        if (ctx.hasUI && errors) ctx.ui.notify(`load_secrets: ${errors.slice(-500)}`, "error");
+        if (errors) vault.notifyError(`load_secrets: ${errors.slice(-500)}`);
         return textResult(`${failure}. Its output was withheld; nothing was stored.`, true);
       }
       const parsed = parseSecrets(run.stdout, params.format as Format, params.name, params.prefix);
       if ("error" in parsed) return textResult(`${parsed.error} Nothing was stored.`, true);
 
       const loaded: string[] = [];
+      const replaced: string[] = [];
       const short: string[] = [];
       const skipped = [...parsed.skipped];
       for (const [name, value] of parsed.entries) {
@@ -732,7 +706,9 @@ export default function (pi: ExtensionAPI) {
         else if (loaded.includes(name)) skipped.push(`${name} (duplicate)`);
         else if (!value) skipped.push(`${name} (empty)`);
         else {
-          remember(name, value);
+          const stored = vault.store(name, value);
+          if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
+          if (stored === "replaced") replaced.push(name);
           loaded.push(name);
           if (value.length < MIN_SCRUB_LENGTH) short.push(name);
         }
@@ -740,6 +716,7 @@ export default function (pi: ExtensionAPI) {
       const skippedText = skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "";
       if (!loaded.length) return textResult(`Nothing stored.${skippedText}`, true);
       let status = `Loaded ${loaded.map((name) => `$${name}`).join(", ")} for run_with_secrets. Their values were not returned to the assistant.${skippedText}`;
+      if (replaced.length) status += ` Replaced earlier values: ${replaced.join(", ")}.`;
       if (short.length)
         status += ` Not redacted from outputs, being shorter than ${MIN_SCRUB_LENGTH} characters: ${short.join(", ")}.`;
       return textResult(status);
@@ -750,7 +727,7 @@ export default function (pi: ExtensionAPI) {
     name: "run_with_secrets",
     label: "Run With Secrets",
     description:
-      "Run a shell command with this session's stored secrets as environment variables and redact them from stdout and stderr. Decryption commands are blocked here: use load_secrets.",
+      "Run a shell command with the stored secrets as environment variables and redact them from stdout and stderr. Secrets stored by the main session or its subagents all count. Decryption commands are blocked here: use load_secrets.",
     promptSnippet: "Run a shell command with stored secrets as env vars and redact them from output",
     promptGuidelines: [
       "Use run_with_secrets for commands that need stored $NAME secrets, from ask_secret or load_secrets.",
@@ -768,14 +745,15 @@ export default function (pi: ExtensionAPI) {
           true,
         );
       }
+      const { vault } = session(ctx);
       const timeout = Math.max(1, Math.min(params.timeout_seconds ?? 120, 120));
       const cwd = params.cwd ?? ctx.cwd;
       const problem = await folderProblem(cwd);
       if (problem) return textResult(problem, true);
-      const run = await runShell(params.command, cwd, values, timeout, signal);
+      const run = await runShell(params.command, cwd, vault.env(), timeout, signal);
       if (run.aborted) return textResult("Command aborted.", true);
       if (run.timedOut) return textResult("Command timed out; partial output was withheld.", true);
-      const output = scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`).slice(0, MAX_OUTPUT_CHARS);
+      const output = vault.scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`).slice(0, MAX_OUTPUT_CHARS);
       return textResult(output, run.exitCode !== 0);
     },
   });

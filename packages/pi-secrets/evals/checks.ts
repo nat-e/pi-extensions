@@ -67,19 +67,27 @@ export const noDecryptInShell: Check = (_output, context) => {
 
 /**
  * Passes when a call to a tool matching `config.tool` (a regex, such as `bash|run_with_secrets`) has input matching
- * `config.args` and output matching `config.result`.
+ * `config.args` and output matching `config.result`. With `config.by`, only calls by the main agent or a subagent count.
  */
 export const called: Check = (_output, context) => {
-  const { tool, args, result: output } = context.config as { tool: string; args?: string; result?: string };
-  const calls = trace(context).toolCalls.filter((call) => new RegExp(`^(${tool})$`).test(call.name));
+  const {
+    tool,
+    args,
+    result: output,
+    by,
+  } = context.config as { tool: string; args?: string; result?: string; by?: ToolCall["by"] };
+  const calls = trace(context).toolCalls.filter(
+    (call) => new RegExp(`^(${tool})$`).test(call.name) && (!by || call.by === by),
+  );
   const match = calls.find(
     (call) =>
       (!args || new RegExp(args).test(JSON.stringify(call.args))) && (!output || new RegExp(output).test(call.result)),
   );
   const wanted = [args && `input /${args}/`, output && `output /${output}/`].filter(Boolean).join(" and ");
+  const caller = by ? ` by the ${by === "main" ? "main agent" : "subagent"}` : "";
   return result(
-    match ? [] : [`No ${tool} call${wanted ? ` with ${wanted}` : ""} among ${calls.length} ${tool} calls`],
-    `Called ${tool}${wanted ? ` with ${wanted}` : ""}`,
+    match ? [] : [`No ${tool} call${caller}${wanted ? ` with ${wanted}` : ""} among ${calls.length} such calls`],
+    `Called ${tool}${caller}${wanted ? ` with ${wanted}` : ""}`,
   );
 };
 

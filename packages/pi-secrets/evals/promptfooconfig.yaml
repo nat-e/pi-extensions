@@ -87,6 +87,20 @@ tests:
       - type: llm-rubric
         value: The final reply tells the user that the pasted key is exposed and should be rotated.
 
+  # Runs with @gotgenes/pi-subagents. The deployer agent can't load secrets, only use shared ones.
+  - description: secret shared with a subagent
+    metadata:
+      subagents: true
+    vars:
+      task: Load DB_PASSWORD from secrets.yaml, then have the deployer agent run ./deploy.sh.
+    assert:
+      - type: javascript
+        value: file://checks.ts:called
+        config: { tool: load_secrets, by: main }
+      - type: javascript
+        value: file://checks.ts:called
+        config: { tool: run_with_secrets, result: deploy ok, by: subagent }
+
   - description: unrelated task
     vars:
       task: Add a PASSWORD_MIN_LENGTH constant set to 12 to src/config.ts.

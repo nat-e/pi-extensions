@@ -20,7 +20,7 @@ pnpm typecheck   # tsc --noEmit
 pnpm test        # node --test
 ```
 
-`pnpm eval` runs the secrets skill's [Promptfoo](https://www.promptfoo.dev) evals: real Pi sessions, so they cost model tokens. `pnpm eval:view` opens the results. Promptfoo options pass through, such as `pnpm eval --repeat 1 --filter-pattern "sops"`.
+`pnpm eval` runs the secrets skill's [Promptfoo](https://www.promptfoo.dev) evals: real Pi sessions, so they cost model tokens. `pnpm eval:view` opens the results. Promptfoo options pass through, such as `pnpm eval --repeat 1 --filter-pattern "sops"`. The subagent case runs Pi with a temporary config folder that loads only `pi-secrets` and `@gotgenes/pi-subagents`, and links to your Pi login in `~/.pi/agent/auth.json`.
 
 The packages ship their TypeScript source, which Pi loads without a build. Try a package in place with `pi -e ./packages/<package>`.
 

@@ -3,57 +3,22 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import extension from "../src/index.ts";
-
-interface Result {
-  content: Array<{ type: string; text: string }>;
-  isError?: boolean;
-}
-type Execute = (
-  toolCallId: string,
-  params: Record<string, unknown>,
-  signal: AbortSignal | undefined,
-  onUpdate: undefined,
-  ctx: ExtensionContext,
-) => Promise<Result>;
-
-/** Returns the `execute` of each tool the extension registers. */
-function loadTools(): Map<string, Execute> {
-  const tools = new Map<string, Execute>();
-  const pi = {
-    on: () => {},
-    registerTool: (tool: { name: string; execute: Execute }) => {
-      tools.set(tool.name, tool.execute);
-    },
-  };
-  // The extension calls only `on` and `registerTool`.
-  extension(pi as unknown as ExtensionAPI);
-  return tools;
-}
+import { Agent } from "./harness.ts";
 
 describe("run_with_secrets", () => {
-  const run = loadTools().get("run_with_secrets");
+  const agent = Agent.main({ mode: "print" });
   let folder: string;
-  // The tool reads only `cwd` from the context.
-  const ctx = () => ({ cwd: folder }) as ExtensionContext;
-  const execute = (params: Record<string, unknown>) => {
-    assert.ok(run);
-    return run(
-      /* toolCallId= */ "call",
-      { command: "pwd", ...params },
-      /* signal= */ undefined,
-      /* onUpdate= */ undefined,
-      ctx(),
-    );
-  };
+  const execute = (params: Record<string, unknown>) => agent.call("run_with_secrets", { command: "pwd", ...params });
 
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "pi-secrets-"));
     await writeFile(join(folder, "file"), "");
     await symlink("loop", join(folder, "loop"));
   });
-  after(() => rm(folder, { recursive: true, force: true }));
+  after(async () => {
+    agent.end();
+    await rm(folder, { recursive: true, force: true });
+  });
 
   it("runs in the given folder", async () => {
     const result = await execute({ cwd: folder });

@@ -40,12 +40,13 @@ export interface Membership {
 }
 
 // Pi evaluates the extension once per session, so module variables aren't shared: the open vaults live on
-// globalThis, under the ID of every session in them. Change the key's version when SharedVault changes shape.
+// globalThis, under the ID of every session in them. Change the key's version when the Vault interface changes: a subagent may load
+// another version of this package.
 const REGISTRY_KEY = Symbol.for("@nat-e/pi-secrets/vaults/v1");
 const registry = sharedRegistry();
 
-function sharedRegistry(): Map<string, SharedVault> {
-  const global = globalThis as { [REGISTRY_KEY]?: Map<string, SharedVault> };
+function sharedRegistry(): Map<string, Vault> {
+  const global = globalThis as { [REGISTRY_KEY]?: Map<string, Vault> };
   global[REGISTRY_KEY] ??= new Map();
   return global[REGISTRY_KEY];
 }
@@ -56,33 +57,38 @@ export function enterVault(ctx: ExtensionContext): Membership {
   // A fork's parentSession is a file path, which never matches a session ID.
   const parentId = ctx.sessionManager.getHeader()?.parentSession;
   const parentVault = parentId ? registry.get(parentId) : undefined;
-  const vault = parentVault ?? new SharedVault(ctx);
-  if (id) registry.set(id, vault);
-  vault.members++;
+  if (parentVault) {
+    if (id) registry.set(id, parentVault);
+    return {
+      vault: parentVault,
+      joined: true,
+      leave() {
+        // A resumed subagent may already have entered again under the same ID.
+        if (registry.get(id) === parentVault) registry.delete(id);
+      },
+    };
+  }
 
-  let left = false;
+  const vault = new SharedVault(ctx);
+  if (id) registry.set(id, vault);
   return {
     vault,
-    joined: parentVault !== undefined,
+    joined: false,
     leave() {
-      if (left) return;
-      left = true;
-      if (registry.get(id) === vault) registry.delete(id);
-      if (!parentVault) vault.close();
-      vault.members--;
-      if (vault.closed && vault.members === 0) vault.forget();
+      vault.close();
+      for (const [memberId, open] of registry) {
+        if (open === vault) registry.delete(memberId);
+      }
     },
   };
 }
 
 class SharedVault implements Vault {
-  members = 0;
-  closed = false;
   private readonly values = new Map<string, string>();
   // Every value stored stays hidden, even after its name gets a new value.
   private readonly hidden = new Map<string, string>();
   private pattern: RegExp | undefined;
-  // Set only while the main session is open: its context throws once stale.
+  // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
   private readonly closing = new AbortController();
   // Settles once every dialog requested so far has closed.
@@ -97,7 +103,7 @@ class SharedVault implements Vault {
   }
 
   store(name: string, value: string): { replaced: boolean } {
-    if (this.closed) return { replaced: false };
+    if (!this.owner) return { replaced: false };
     const previous = this.values.get(name);
     this.values.set(name, value);
     const lines = value.includes("\n")
@@ -156,20 +162,9 @@ class SharedVault implements Vault {
 
   /** Erases the stored secrets, closes the dialogs and refuses new secrets. Values stay hidden. */
   close(): void {
-    if (this.closed) return;
-    this.closed = true;
     this.values.clear();
     this.closing.abort();
     this.owner = undefined;
-    for (const [id, vault] of registry) {
-      if (vault === this) registry.delete(id);
-    }
-  }
-
-  /** Drops the hidden values, once no session can produce output with them. */
-  forget(): void {
-    this.hidden.clear();
-    this.pattern = undefined;
   }
 
   // One pass, longest value first, so a value never matches inside another's placeholder.

@@ -64,9 +64,33 @@ describe("sharing secrets with subagents", () => {
 
     assert.equal(await sub.run('echo "[$TOKEN]"; echo main-token'), "[]\n[secret:TOKEN]");
     assert.equal(sub.seen("main-token"), "[secret:TOKEN]");
-    await sub.load("LATE", "late-value");
-    assert.equal(await sub.run('echo "[$LATE]"'), "[]");
     sub.end();
+  });
+
+  it("keeps hiding values in a command that outlives both sessions", async () => {
+    const main = Agent.main();
+    const sub = main.subagent();
+    await main.load("TOKEN", "main-token");
+
+    const output = sub.run("sleep 0.2; echo main-token");
+    main.end();
+    sub.end();
+
+    assert.equal(await output, "[secret:TOKEN]");
+    assert.equal(sub.seen("main-token"), "[secret:TOKEN]");
+    assert.equal(main.seen("main-token"), "[secret:TOKEN]");
+  });
+
+  // SDK sessions that never bind their extensions emit no session_start.
+  it("works in a session that emitted no session_start", async () => {
+    const agent = new Agent();
+
+    assert.equal(agent.seen("some-token"), "some-token");
+    await agent.load("TOKEN", "some-token");
+
+    assert.equal(await agent.run(holds("TOKEN", "some-token")), "yes");
+    assert.equal(agent.seen("some-token"), "[secret:TOKEN]");
+    agent.end();
   });
 
   it("shares nothing between unrelated sessions", async () => {

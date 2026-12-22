@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ExtensionAPI,
+  type ExtensionContext,
   type ExtensionUIContext,
   getShellConfig,
   isToolCallEventType,
@@ -502,21 +503,20 @@ function runShell(
 const NO_TERMINAL = "Secret dialogs require an interactive Pi session.";
 
 export default function (pi: ExtensionAPI) {
-  // This session's place in the vault it shares with its parent or its subagents.
+  // Kept after the session ends: a command still finishing needs its output redacted.
   let membership: Membership | undefined;
-  const session = (): Membership => {
-    if (!membership) throw new Error("No Pi session has started.");
+  // Returns this session's place in its vault, entering on first use: SDK sessions may emit no session_start.
+  const session = (ctx: ExtensionContext): Membership => {
+    membership ??= enterVault(ctx);
     return membership;
   };
 
   pi.on("session_start", (_event, ctx) => {
-    membership?.leave();
-    membership = enterVault(ctx);
+    session(ctx);
   });
 
-  pi.on("session_shutdown", () => {
-    membership?.leave();
-    membership = undefined;
+  pi.on("session_shutdown", (_event, ctx) => {
+    session(ctx).leave();
   });
 
   const textResult = (text: string, isError = false) => ({
@@ -539,9 +539,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Hide every stored secret, whichever agent stored it, from tool results.
-  pi.on("tool_result", (event) => {
-    const vault = membership?.vault;
-    if (!vault) return undefined;
+  pi.on("tool_result", (event, ctx) => {
+    const { vault } = session(ctx);
     let changed = false;
     const content = event.content.map((item) => {
       if (item.type !== "text") return item;
@@ -568,10 +567,10 @@ export default function (pi: ExtensionAPI) {
       reason: Type.String({ description: "Short explanation of what the secret is for" }),
     }),
     executionMode: "sequential",
-    async execute(_toolCallId, params, signal) {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const problem = validateName(params.name);
       if (problem) return textResult(problem, true);
-      const { vault, joined } = session();
+      const { vault, joined } = session(ctx);
       if (!vault.hasTerminal) return textResult(NO_TERMINAL, true);
 
       const request: Request = { mode: "ask", name: params.name, reason: params.reason, subagent: joined };
@@ -604,7 +603,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const problem = validateName(params.name);
       if (problem) return textResult(problem, true);
-      const { vault, joined } = session();
+      const { vault, joined } = session(ctx);
       if (!vault.hasTerminal) return textResult(NO_TERMINAL, true);
       const show = (request: Request) =>
         vault.withTerminal((ui, stop) => dialog(ui, { ...request, subagent: joined }, stop), signal);
@@ -662,7 +661,7 @@ export default function (pi: ExtensionAPI) {
     }),
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const { vault } = session();
+      const { vault } = session(ctx);
       const run = await runShell(params.command, ctx.cwd, vault.env(), 120, signal);
       if (run.aborted) return textResult("Cancelled. Nothing stored.");
       const failure = run.timedOut
@@ -727,7 +726,7 @@ export default function (pi: ExtensionAPI) {
           true,
         );
       }
-      const { vault } = session();
+      const { vault } = session(ctx);
       const timeout = Math.max(1, Math.min(params.timeout_seconds ?? 120, 120));
       const cwd = params.cwd ?? ctx.cwd;
       const problem = await folderProblem(cwd);

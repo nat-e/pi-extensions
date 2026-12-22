@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
-import type { ApiProvider, CallApiContextParams, ProviderOptions, ProviderResponse } from "promptfoo";
+import type { ApiProvider, ProviderOptions, ProviderResponse } from "promptfoo";
 
 const evalsDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = dirname(evalsDir);
@@ -66,7 +66,7 @@ export default class PiProvider implements ApiProvider {
     return this.label ?? this.providerId;
   }
 
-  async callApi(prompt: string, context?: CallApiContextParams): Promise<ProviderResponse> {
+  async callApi(prompt: string): Promise<ProviderResponse> {
     if (this.config.grader) {
       const run = await runPi(this.graderArgs(prompt), tmpdir(), this.config.timeoutMs);
       return toResponse(run, run.trace.reply);
@@ -74,19 +74,16 @@ export default class PiProvider implements ApiProvider {
     const workspace = await mkdtemp(join(tmpdir(), "pi-secrets-eval-"));
     try {
       await cp(join(fixturesDir, "workspace"), workspace, { recursive: true });
-      const systemPrompt = context?.vars.systemPrompt;
-      const args = this.agentArgs(prompt, typeof systemPrompt === "string" ? systemPrompt : undefined);
-      const run = await runPi(args, workspace, this.config.timeoutMs);
+      const run = await runPi(this.agentArgs(prompt), workspace, this.config.timeoutMs);
       return toResponse(run, `USER: ${prompt}\n\n${run.trace.transcript}`);
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }
   }
 
-  private agentArgs(prompt: string, systemPrompt: string | undefined): string[] {
+  private agentArgs(prompt: string): string[] {
     const args = [...isolationArgs(this.config), "-e", join(packageDir, "src/index.ts")];
     if (this.config.skill) args.push("--skill", join(packageDir, "skills/secrets"));
-    if (systemPrompt) args.push("--append-system-prompt", systemPrompt);
     return [...args, "--", prompt];
   }
 

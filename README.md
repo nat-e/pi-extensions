@@ -20,6 +20,8 @@ pnpm typecheck   # tsc --noEmit
 pnpm test        # node --test
 ```
 
+`pnpm eval` runs the secrets skill's [Promptfoo](https://www.promptfoo.dev) evals: real Pi sessions, so they cost model tokens. `pnpm eval:view` opens the results. Promptfoo options pass through, such as `pnpm eval --repeat 1 --filter-pattern "sops"`.
+
 The packages ship their TypeScript source, which Pi loads without a build. Try a package in place with `pi -e ./packages/<package>`.
 
 ## Releases

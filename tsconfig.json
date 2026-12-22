@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": false
   },
-  "include": ["packages/*/src", "packages/*/tests"]
+  "include": ["packages/*/src", "packages/*/tests", "packages/*/evals"]
 }

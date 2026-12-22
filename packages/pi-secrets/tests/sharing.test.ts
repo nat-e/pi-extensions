@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Agent, Terminal } from "./harness.ts";
-
-// Prints whether $NAME holds the value, without printing the value.
-const holds = (name: string, value: string) => `[ "$${name}" = '${value}' ] && echo yes || echo no`;
+import { Agent, holds, Terminal } from "./harness.ts";
 
 describe("sharing secrets with subagents", () => {
   it("lets a subagent use a secret its parent stored, and the reverse", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     const sub = main.subagent();
 
     await main.load("DB_PASSWORD", "db-secret-1");
@@ -20,7 +17,7 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("lets nested subagents share their parent's secrets", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     const sub = main.subagent();
     const nested = sub.subagent();
 
@@ -33,7 +30,7 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("hides secrets stored by another agent, including replaced values", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     const sub = main.subagent();
 
     await main.load("TOKEN", "first-value");
@@ -48,7 +45,7 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("keeps secrets after a subagent ends", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     const sub = main.subagent();
     await sub.load("TOKEN", "sub-token");
 
@@ -59,7 +56,7 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("erases secrets when the main session ends, but a running subagent keeps hiding them", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     const sub = main.subagent();
     await main.load("TOKEN", "main-token");
 
@@ -73,10 +70,10 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("shares nothing between unrelated sessions", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     await main.load("TOKEN", "main-token");
     const others = [
-      Agent.main({ mode: "print" }),
+      Agent.main(),
       new Agent({ parent: "/sessions/main.jsonl" }).start(),
       new Agent({ parent: "not-in-this-process" }).start(),
     ];
@@ -90,7 +87,7 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("names the secrets load_secrets replaced with a different value", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
     const sub = main.subagent();
     await main.call("load_secrets", { command: "printf 'A=alpha-1\\nB=bravo-1'", format: "dotenv" });
 
@@ -102,7 +99,7 @@ describe("sharing secrets with subagents", () => {
   });
 
   it("reports no replacement when a value stays the same", async () => {
-    const main = Agent.main({ mode: "print" });
+    const main = Agent.main();
 
     await main.load("A", "alpha-1");
     const result = await main.load("A", "alpha-1");

@@ -6,7 +6,7 @@ import { after, before, describe, it } from "node:test";
 import { Agent } from "./harness.ts";
 
 describe("run_with_secrets", () => {
-  const agent = Agent.main({ mode: "print" });
+  const agent = Agent.main();
   let folder: string;
   const execute = (params: Record<string, unknown>) => agent.call("run_with_secrets", { command: "pwd", ...params });
 

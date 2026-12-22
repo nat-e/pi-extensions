@@ -1,7 +1,11 @@
+import childProcess from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import { mock } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import extension from "../src/index.ts";
 
+/** A tool's result, as the extension returns it. */
 export interface Result {
   content: Array<{ type: string; text: string }>;
   isError?: boolean;
@@ -15,33 +19,76 @@ type Execute = (
 ) => Promise<Result>;
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 
-/** A secrets dialog open in a {@link Terminal}. */
+/** A shell command that prints whether `$name` holds `value`, without printing the value. */
+export function holds(name: string, value: string): string {
+  return `[ "$${name}" = '${value}' ] && echo yes || echo no`;
+}
+
+/** Records clipboard copies in `copies`, leaving the user's clipboard alone until `restore` runs. */
+export function recordCopies(): { copies: string[]; restore(): void } {
+  const copies: string[] = [];
+  const display = process.env.WAYLAND_DISPLAY;
+  // Linux copies only with a display.
+  process.env.WAYLAND_DISPLAY ??= "test";
+  const execFile = mock.method(
+    childProcess,
+    "execFile",
+    (_file: string, _args: string[], _options: unknown, done: () => void) => {
+      setImmediate(done);
+      const end = (value: string) => {
+        copies.push(value);
+      };
+      return { stdin: { on: () => {}, end } };
+    },
+  );
+  // Updates the extension's named import of execFile.
+  syncBuiltinESMExports();
+
+  return {
+    copies,
+    restore() {
+      execFile.mock.restore();
+      syncBuiltinESMExports();
+      if (display === undefined) delete process.env.WAYLAND_DISPLAY;
+    },
+  };
+}
+
+/** A secrets dialog opened in a {@link Terminal}. */
 export interface Dialog {
-  /** The dialog's text, without styling. */
+  /** Returns the dialog's text, without styling. */
   text(): string;
   /** Types text, then presses Enter. */
   submit(text?: string): void;
-  /** Settles when the dialog closes. */
+  /** The dialog's answer, once it closes. */
   closed: Promise<unknown>;
 }
 
 /** The UI of a main session: records dialogs and notifications. */
 export class Terminal {
+  /** Every dialog opened so far, including closed ones. */
   readonly dialogs: Dialog[] = [];
+  /** The text of every notification. */
   readonly notifications: string[] = [];
+  private readonly openDialogs = new Set<Dialog>();
   private readonly waiters: Array<() => void> = [];
 
-  /** The dialogs open now. */
+  /** Returns the dialogs open now. */
   open(): Dialog[] {
-    return this.dialogs.filter((dialog) => !(dialog as OpenDialog).isClosed);
+    return [...this.openDialogs];
   }
 
-  /** Resolves once `count` dialogs have opened in total. */
+  /** Resolves with the dialog opened in position `count`, once that many have opened. */
   async opened(count: number): Promise<Dialog> {
-    while (this.dialogs.length < count) await new Promise<void>((resolve) => this.waiters.push(resolve));
+    while (this.dialogs.length < count) {
+      await new Promise<void>((resolve) => {
+        this.waiters.push(resolve);
+      });
+    }
     return this.dialogs[count - 1];
   }
 
+  /** The parts of Pi's UI the extension uses. */
   readonly ui = {
     notify: (message: string) => {
       this.notifications.push(message);
@@ -57,8 +104,7 @@ export class Terminal {
       const closed = new Promise<T>((resolve) => {
         finish = resolve;
       });
-      const dialog: OpenDialog = {
-        isClosed: false,
+      const dialog: Dialog = {
         closed,
         text: () => component.render(80).join("\n"),
         submit: (text) => {
@@ -67,11 +113,12 @@ export class Terminal {
         },
       };
       const component = factory(tui, theme, keybindings, (result) => {
-        dialog.isClosed = true;
+        this.openDialogs.delete(dialog);
         component.dispose();
         finish(result);
       });
       this.dialogs.push(dialog);
+      this.openDialogs.add(dialog);
       for (const wake of this.waiters.splice(0)) wake();
       return closed;
     },
@@ -83,17 +130,17 @@ interface Component {
   handleInput(data: string): void;
   dispose(): void;
 }
-interface OpenDialog extends Dialog {
-  isClosed: boolean;
-}
 
 interface AgentOptions {
+  /** The UI the session runs in, if any. */
+  terminal?: Terminal;
+  /** Defaults to "tui" with a terminal, "print" without. */
+  mode?: ExtensionContext["mode"];
+  cwd?: string;
+}
+interface ChildOptions extends AgentOptions {
   /** The session ID of the parent, or a fork's file path. */
   parent?: string;
-  /** Defaults to "tui" for a session with a terminal, "print" otherwise. */
-  mode?: ExtensionContext["mode"];
-  terminal?: Terminal;
-  cwd?: string;
 }
 
 /** A session running its own instance of the extension, as Pi runs one per agent. */
@@ -103,7 +150,7 @@ export class Agent {
   private readonly handlers = new Map<string, Handler[]>();
   private readonly ctx: ExtensionContext;
 
-  constructor(options: AgentOptions = {}) {
+  constructor(options: ChildOptions = {}) {
     const pi = {
       on: (event: string, handler: Handler) => {
         this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler]);
@@ -114,12 +161,11 @@ export class Agent {
     };
     // The extension calls only `on` and `registerTool`.
     extension(pi as unknown as ExtensionAPI);
-    const mode = options.mode ?? (options.terminal ? "tui" : "print");
     // The extension reads only these fields of the context.
     this.ctx = {
       cwd: options.cwd ?? process.cwd(),
-      mode,
-      hasUI: mode === "tui" || mode === "rpc",
+      mode: options.mode ?? (options.terminal ? "tui" : "print"),
+      hasUI: options.terminal !== undefined,
       ui: options.terminal?.ui,
       sessionManager: {
         getSessionId: () => this.id,
@@ -128,8 +174,8 @@ export class Agent {
     } as unknown as ExtensionContext;
   }
 
-  /** Starts a main session, with a terminal unless `mode` says otherwise. */
-  static main(options: Omit<AgentOptions, "parent"> = {}): Agent {
+  /** Starts a main session, in print mode unless given a terminal or a mode. */
+  static main(options: AgentOptions = {}): Agent {
     return new Agent(options).start();
   }
 
@@ -138,19 +184,22 @@ export class Agent {
     return new Agent({ parent: this.id, cwd: this.ctx.cwd }).start();
   }
 
+  /** Emits session_start. */
   start(): this {
     this.emit({ type: "session_start", reason: "startup" });
     return this;
   }
 
+  /** Emits session_shutdown. */
   end(): void {
     this.emit({ type: "session_shutdown", reason: "quit" });
   }
 
+  /** Calls one of the extension's tools. */
   call(tool: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Result> {
     const execute = this.tools.get(tool);
     if (!execute) throw new Error(`No tool ${tool}`);
-    return execute("call", params, signal, /* onUpdate= */ undefined, this.ctx);
+    return execute(/* toolCallId= */ "call", params, signal, /* onUpdate= */ undefined, this.ctx);
   }
 
   /** Stores a secret with load_secrets. */
@@ -167,6 +216,7 @@ export class Agent {
   /** Returns a tool's text output as the agent would see it, once the extension hid the secrets. */
   seen(text: string): string {
     const event = { type: "tool_result", content: [{ type: "text", text }] };
+    // The extension's tool_result handler returns text content for text content, or nothing when unchanged.
     const results = this.emit(event) as Array<{ content: Array<{ text: string }> } | undefined>;
     return results.find((result) => result)?.content[0].text ?? text;
   }

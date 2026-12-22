@@ -1,32 +1,14 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
-import { Agent, Terminal } from "./harness.ts";
-
-// Records clipboard copies instead of replacing the user's clipboard.
-const copies: string[] = [];
-before(() => {
-  // Linux copies only with a display.
-  process.env.WAYLAND_DISPLAY ??= "test";
-  mock.method(childProcess, "execFile", (_file: string, _args: string[], _options: unknown, done: () => void) => {
-    setImmediate(done);
-    return { stdin: { on: () => {}, end: (value: string) => copies.push(value) } };
-  });
-  syncBuiltinESMExports();
-});
-after(() => {
-  mock.restoreAll();
-  syncBuiltinESMExports();
-});
-
-const holds = (name: string, value: string) => `[ "$${name}" = '${value}' ] && echo yes || echo no`;
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { setImmediate, setTimeout } from "node:timers/promises";
+import { Agent, holds, recordCopies, Terminal } from "./harness.ts";
 
 describe("secret dialogs", () => {
+  let clipboard: ReturnType<typeof recordCopies>;
   let terminal: Terminal;
   let main: Agent;
   const started: Agent[] = [];
@@ -38,6 +20,10 @@ describe("secret dialogs", () => {
   const ask = (agent: Agent, name: string, signal?: AbortSignal) =>
     agent.call("ask_secret", { name, reason: `for ${name}` }, signal);
 
+  before(() => {
+    clipboard = recordCopies();
+  });
+  after(() => clipboard.restore());
   beforeEach(() => {
     terminal = new Terminal();
     main = Agent.main({ terminal });
@@ -45,7 +31,7 @@ describe("secret dialogs", () => {
   afterEach(() => {
     for (const agent of started.splice(0)) agent.end();
     main.end();
-    copies.length = 0;
+    clipboard.copies.length = 0;
   });
 
   it("opens a subagent's ask_secret in the main session's terminal", async () => {
@@ -78,7 +64,7 @@ describe("secret dialogs", () => {
 
     const answers = [ask(first, "FIRST"), ask(second, "SECOND", stop.signal), ask(third, "THIRD")];
     const firstDialog = await terminal.opened(1);
-    await new Promise((resolve) => setImmediate(resolve));
+    await setImmediate();
     assert.equal(terminal.open().length, 1);
     stop.abort();
     firstDialog.submit("first-value");
@@ -137,12 +123,12 @@ describe("secret dialogs", () => {
     const asked = ask(main, "OTHER");
     const askDialog = await terminal.opened(1);
     const shown = sub.call("show_secret", { name: "TOKEN", reason: "to paste it" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(copies, []);
+    await setTimeout(20);
+    assert.deepEqual(clipboard.copies, []);
     askDialog.submit("other-value");
     const showDialog = await terminal.opened(2);
 
-    assert.deepEqual(copies, ["token-value"]);
+    assert.deepEqual(clipboard.copies, ["token-value"]);
     assert.match(showDialog.text(), /Requested by a subagent/);
     showDialog.submit();
     await asked;
@@ -172,7 +158,8 @@ describe("secret dialogs without a terminal", () => {
 
   for (const mode of ["print", "rpc"] as const) {
     it(`fail in ${mode} mode, without running show_secret's command`, async () => {
-      const main = Agent.main({ mode, cwd: folder });
+      // RPC mode has a UI, but it can't show these dialogs.
+      const main = Agent.main({ mode, terminal: mode === "rpc" ? new Terminal() : undefined, cwd: folder });
       const sub = main.subagent();
       const marker = join(folder, `${mode}-ran`);
 

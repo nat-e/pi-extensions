@@ -32,6 +32,9 @@ importers:
       '@earendil-works/pi-tui':
         specifier: 1.10.0
         version: 1.10.0
+      '@gotgenes/pi-subagents':
+        specifier: 26.0.2
+        version: 26.0.2(@earendil-works/pi-ai@1.10.0(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.10.0(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.4)(zod@4.6.7))(@earendil-works/pi-tui@1.10.0)(typebox@1.4.10)
       typebox:
         specifier: 1.4.10
         version: 1.4.10
@@ -585,6 +588,15 @@ packages:
     peerDependenciesMeta:
       '@modelcontextprotocol/sdk':
         optional: true
+
+  '@gotgenes/pi-subagents@26.0.2':
+    resolution: {integrity: sha512-KpHVcVVSHddxsP0rfhNHaXjGOamA8S3jFhbL2pvIWim+51Q8dG5JQIdQOvsth35E+QEgfJg2qABhuE56rTHwVw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@earendil-works/pi-ai': '>=1.0.0'
+      '@earendil-works/pi-coding-agent': '>=1.0.0'
+      '@earendil-works/pi-tui': '>=1.0.0'
+      typebox: '*'
 
   '@hono/node-server@2.1.11':
     resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
@@ -3919,6 +3931,13 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
+
+  '@gotgenes/pi-subagents@26.0.2(@earendil-works/pi-ai@1.10.0(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.10.0(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.4)(zod@4.6.7))(@earendil-works/pi-tui@1.10.0)(typebox@1.4.10)':
+    dependencies:
+      '@earendil-works/pi-ai': 1.10.0(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)
+      '@earendil-works/pi-coding-agent': 1.10.0(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.4)(zod@4.6.7)
+      '@earendil-works/pi-tui': 1.10.0
+      typebox: 1.4.10
 
   '@hono/node-server@2.1.11(hono@4.13.27)':
     dependencies:

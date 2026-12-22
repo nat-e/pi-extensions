@@ -16,8 +16,12 @@ export interface Vault {
   get(name: string): string | undefined;
   /** Every stored secret, as environment variables. */
   env(): Record<string, string>;
-  /** Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. */
-  scrub<T extends JsonValue>(value: T): T;
+  /**
+   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. Returns the same
+   * object when nothing changed.
+   */
+  scrub(text: string): string;
+  scrub(value: JsonValue): JsonValue;
   /** Whether dialogs can open: the vault is open and its main session runs in the terminal app (`ctx.mode` is "tui"). */
   readonly hasTerminal: boolean;
   /**
@@ -130,9 +134,23 @@ class SharedVault implements Vault {
     return Object.fromEntries(this.values);
   }
 
-  scrub<T extends JsonValue>(value: T): T {
+  scrub(text: string): string;
+  scrub(value: JsonValue): JsonValue;
+  scrub(value: JsonValue): JsonValue {
     if (this.hidden.size === 0) return value;
-    return this.scrubJson(value) as T;
+    if (typeof value === "string") return this.scrubText(value);
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+      const next = value.map((item) => this.scrub(item));
+      return next.some((item, index) => item !== value[index]) ? next : value;
+    }
+    let changed = false;
+    const next: Record<string, JsonValue> = {};
+    for (const [key, item] of Object.entries(value)) {
+      next[key] = this.scrub(item);
+      if (next[key] !== item) changed = true;
+    }
+    return changed ? next : value;
   }
 
   async withTerminal<T>(
@@ -172,36 +190,21 @@ class SharedVault implements Vault {
 
   // One pass, longest value first, so a value never matches inside another's placeholder.
   private scrubText(text: string): string {
-    if (this.hidden.size === 0 || text.length < MIN_SCRUB_LENGTH) return text;
+    if (text.length < MIN_SCRUB_LENGTH) return text;
     this.pattern ??= new RegExp(
       [...this.hidden.keys()]
         .sort((a, b) => b.length - a.length)
-        .map(escapeRegExp)
+        .map((value) => escapeRegExp(value))
         .join("|"),
       "g",
     );
     return text.replace(this.pattern, (match) => `[secret:${this.hidden.get(match)}]`);
   }
-
-  // Returns the same object when nothing changed, so callers can tell.
-  private scrubJson(value: JsonValue): JsonValue {
-    if (typeof value === "string") return this.scrubText(value);
-    if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) {
-      const next = value.map((item) => this.scrubJson(item));
-      return next.some((item, index) => item !== value[index]) ? next : value;
-    }
-    let changed = false;
-    const next: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(value)) {
-      next[key] = this.scrubJson(item);
-      if (next[key] !== item) changed = true;
-    }
-    return changed ? next : value;
-  }
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 /** Resolves when `promise` settles or `signal` aborts. */
 function untilAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {

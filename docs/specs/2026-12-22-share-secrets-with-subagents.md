@@ -63,8 +63,8 @@ sequenceDiagram
 `vault.ts` exports:
 
 ```ts
-/** Whether a value was stored: "replaced" if its name had a different one, "closed" if the main session has ended. */
-export type StoreResult = "added" | "replaced" | "closed";
+/** Outcome of storing a value: "replaced" if its name had a different one, "closed" if the main session has ended. */
+export type StoreResult = "stored" | "replaced" | "closed";
 
 /** Secrets shared by a main session and its subagents in the same process. */
 export interface Vault {

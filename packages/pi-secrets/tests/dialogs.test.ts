@@ -23,7 +23,9 @@ describe("secret dialogs", () => {
   before(() => {
     clipboard = recordCopies();
   });
-  after(() => clipboard.restore());
+  after(() => {
+    clipboard.restore();
+  });
   beforeEach(() => {
     terminal = new Terminal();
     main = Agent.main({ terminal });

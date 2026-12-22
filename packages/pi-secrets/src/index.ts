@@ -389,8 +389,11 @@ async function dialog(ui: ExtensionUIContext, request: Request, signal?: AbortSi
           } else if (keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
             close();
           } else if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
-            if (asking) settle(characters.length ? { value: characters.join("") } : { cancelled: true });
-            else close();
+            if (asking) {
+              settle(characters.length ? { value: characters.join("") } : { cancelled: true });
+            } else {
+              close();
+            }
           } else if (asking) {
             if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
               if (cursor > 0) characters.splice(--cursor, 1);

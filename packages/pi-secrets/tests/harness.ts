@@ -19,7 +19,7 @@ type Execute = (
 ) => Promise<Result>;
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 
-/** A shell command that prints whether `$name` holds `value`, without printing the value. */
+/** Returns a shell command that prints whether `$name` holds `value`, without printing the value. */
 export function holds(name: string, value: string): string {
   return `[ "$${name}" = '${value}' ] && echo yes || echo no`;
 }

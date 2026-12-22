@@ -6,8 +6,8 @@ export const MIN_SCRUB_LENGTH = 4;
 // Lines of a multi-line value, such as a PEM key, stay hidden when an output reflows it.
 const MIN_LINE_SCRUB_LENGTH = 16;
 
-/** Whether a value was stored: "replaced" if its name had a different one, "closed" if the main session has ended. */
-export type StoreResult = "added" | "replaced" | "closed";
+/** Outcome of storing a value: "replaced" if its name had a different one, "closed" if the main session has ended. */
+export type StoreResult = "stored" | "replaced" | "closed";
 
 /** Secrets shared by a main session and its subagents in the same process. */
 export interface Vault {
@@ -47,8 +47,8 @@ export interface Membership {
 }
 
 // Pi evaluates the extension once per session, so module variables aren't shared: the open vaults live on
-// globalThis, under the ID of every session in them. Change the key's version when the Vault interface changes: a subagent may load
-// another version of this package.
+// globalThis, under the ID of every session in them. Change the key's version when the Vault interface changes:
+// a subagent may load another version of this package.
 const REGISTRY_KEY = Symbol.for("@nat-e/pi-secrets/vaults/v1");
 const registry = sharedRegistry();
 
@@ -123,7 +123,7 @@ class SharedVault implements Vault {
       if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, name);
     }
     this.pattern = undefined;
-    return previous === undefined || previous === value ? "added" : "replaced";
+    return previous === undefined || previous === value ? "stored" : "replaced";
   }
 
   get(name: string): string | undefined {

@@ -6,10 +6,13 @@ export const MIN_SCRUB_LENGTH = 4;
 // Lines of a multi-line value, such as a PEM key, stay hidden when an output reflows it.
 const MIN_LINE_SCRUB_LENGTH = 16;
 
+/** Whether a value was stored: "replaced" if its name had a different one, "closed" if the main session has ended. */
+export type StoreResult = "added" | "replaced" | "closed";
+
 /** Secrets shared by a main session and its subagents in the same process. */
 export interface Vault {
-  /** Stores a value under a name and hides it from outputs. Tells whether it replaced a different value. Does nothing once closed. */
-  store(name: string, value: string): { replaced: boolean };
+  /** Stores a value under a name and hides it from outputs. Does nothing once closed. */
+  store(name: string, value: string): StoreResult;
   get(name: string): string | undefined;
   /** Every stored secret, as environment variables. */
   env(): Record<string, string>;
@@ -102,8 +105,8 @@ class SharedVault implements Vault {
     return this.owner?.mode === "tui";
   }
 
-  store(name: string, value: string): { replaced: boolean } {
-    if (!this.owner) return { replaced: false };
+  store(name: string, value: string): StoreResult {
+    if (!this.owner) return "closed";
     const previous = this.values.get(name);
     this.values.set(name, value);
     const lines = value.includes("\n")
@@ -116,7 +119,7 @@ class SharedVault implements Vault {
       if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, name);
     }
     this.pattern = undefined;
-    return { replaced: previous !== undefined && previous !== value };
+    return previous === undefined || previous === value ? "added" : "replaced";
   }
 
   get(name: string): string | undefined {

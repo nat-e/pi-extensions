@@ -49,6 +49,8 @@ const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_CHARS = 100_000;
 const SHELL_WRAPPERS = new Set(["sudo", "command", "exec", "env", "time", "nice", "nohup"]);
 const SUBSHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+const NO_TERMINAL = "Secret dialogs require an interactive Pi session.";
+const MAIN_SESSION_ENDED = "The main session has ended; nothing was stored.";
 
 function validateName(name: string): string | undefined {
   if (!NAME.test(name)) return "Use a valid environment variable name.";
@@ -500,8 +502,6 @@ function runShell(
   });
 }
 
-const NO_TERMINAL = "Secret dialogs require an interactive Pi session.";
-
 export default function (pi: ExtensionAPI) {
   // Kept after the session ends: a command still finishing needs its output redacted.
   let membership: Membership | undefined;
@@ -576,9 +576,10 @@ export default function (pi: ExtensionAPI) {
       const request: Request = { mode: "ask", name: params.name, reason: params.reason, subagent: joined };
       const answer = await vault.withTerminal((ui, stop) => dialog(ui, request, stop), signal);
       if (!answer?.value) return textResult("Cancelled. No secret stored.");
-      const { replaced } = vault.store(params.name, answer.value);
+      const stored = vault.store(params.name, answer.value);
+      if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
       return textResult(
-        `${params.name} is available to run_with_secrets as $${params.name}${replaced ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`,
+        `${params.name} is available to run_with_secrets as $${params.name}${stored === "replaced" ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`,
       );
     },
   });
@@ -636,8 +637,9 @@ export default function (pi: ExtensionAPI) {
 
       const answer = await show({ mode: "show", name: params.name, reason: params.reason, value });
       if (!answer || answer.cancelled) return textResult("Cancelled. No secret stored.");
-      const replaced = captured && value ? vault.store(params.name, value).replaced : false;
-      let status = `${params.name} was shown privately${captured ? ` and is available to run_with_secrets as $${params.name}` : ""}${replaced ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`;
+      const result = captured && value ? vault.store(params.name, value) : undefined;
+      if (result === "closed") return textResult(MAIN_SESSION_ENDED, true);
+      let status = `${params.name} was shown privately${captured ? ` and is available to run_with_secrets as $${params.name}` : ""}${result === "replaced" ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`;
       if (answer.copied === false) status += " Clipboard copy failed.";
       return textResult(status);
     },
@@ -689,7 +691,9 @@ export default function (pi: ExtensionAPI) {
         else if (loaded.includes(name)) skipped.push(`${name} (duplicate)`);
         else if (!value) skipped.push(`${name} (empty)`);
         else {
-          if (vault.store(name, value).replaced) replaced.push(name);
+          const stored = vault.store(name, value);
+          if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
+          if (stored === "replaced") replaced.push(name);
           loaded.push(name);
           if (value.length < MIN_SCRUB_LENGTH) short.push(name);
         }

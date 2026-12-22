@@ -116,6 +116,27 @@ describe("secret dialogs", () => {
     assert.equal(await sub.run('echo "[$API_KEY]"'), "[]");
   });
 
+  it("says that nothing was stored when the main session ends as a dialog is answered", async () => {
+    const sub = subagent();
+
+    const asked = ask(sub, "API_KEY");
+    (await terminal.opened(1)).submit("typed-secret");
+    main.end();
+    const askResult = await asked;
+
+    terminal = new Terminal();
+    main = Agent.main({ terminal });
+    const shown = subagent().call("show_secret", { name: "TOKEN", reason: "to paste it", command: "echo new-value" });
+    (await terminal.opened(1)).submit();
+    main.end();
+    const showResult = await shown;
+
+    for (const result of [askResult, showResult]) {
+      assert.equal(result.content[0].text, "The main session has ended; nothing was stored.");
+      assert.equal(result.isError, true);
+    }
+  });
+
   it("copies a waiting show_secret only once its dialog opens", async () => {
     const sub = subagent();
     await main.load("TOKEN", "token-value");

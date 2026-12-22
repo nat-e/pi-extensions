@@ -81,6 +81,20 @@ describe("sharing secrets with subagents", () => {
     assert.equal(main.seen("main-token"), "[secret:TOKEN]");
   });
 
+  it("says that load_secrets stored nothing once the main session ended", async () => {
+    const main = Agent.main();
+    const sub = main.subagent();
+    main.end();
+
+    for (const agent of [main, sub]) {
+      const result = await agent.load("LATE", "late-value");
+      assert.equal(result.content[0].text, "The main session has ended; nothing was stored.");
+      assert.equal(result.isError, true);
+      assert.equal(await agent.run('echo "[$LATE]"'), "[]");
+    }
+    sub.end();
+  });
+
   // SDK sessions that never bind their extensions emit no session_start.
   it("works in a session that emitted no session_start", async () => {
     const agent = new Agent();

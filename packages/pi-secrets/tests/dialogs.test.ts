@@ -116,6 +116,18 @@ describe("secret dialogs", () => {
     assert.equal(await sub.run('echo "[$API_KEY]"'), "[]");
   });
 
+  it("cancels a dialog Pi removed without an answer, and opens the next", async () => {
+    const sub = subagent();
+
+    const removed = ask(sub, "FIRST");
+    const next = ask(sub, "SECOND");
+    (await terminal.opened(1)).remove();
+    (await terminal.opened(2)).submit("second-value");
+
+    assert.equal((await removed).content[0].text, "Cancelled. No secret stored.");
+    assert.match((await next).content[0].text, /^SECOND is available/);
+  });
+
   it("says that nothing was stored when the main session ends as a dialog is answered", async () => {
     const sub = subagent();
 

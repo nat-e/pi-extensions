@@ -301,8 +301,18 @@ async function dialog(ui: ExtensionUIContext, request: Request, signal?: AbortSi
       let paste: string | undefined;
       let scroll = 0;
       let focused = false;
-      const close = () => done(asking ? { cancelled: true } : { shown: true, copied });
-      const abort = () => done({ cancelled: true });
+      let settled = false;
+      const settle = (answer: Answer) => {
+        if (settled) return;
+        settled = true;
+        done(answer);
+      };
+      const close = () => {
+        settle(asking ? { cancelled: true } : { shown: true, copied });
+      };
+      const abort = () => {
+        settle({ cancelled: true });
+      };
       signal?.addEventListener("abort", abort, { once: true });
       const insert = (text: string) => {
         const added = Array.from(text.replace(/\0/g, ""));
@@ -379,7 +389,7 @@ async function dialog(ui: ExtensionUIContext, request: Request, signal?: AbortSi
           } else if (keybindings.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
             close();
           } else if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
-            if (asking) done(characters.length ? { value: characters.join("") } : { cancelled: true });
+            if (asking) settle(characters.length ? { value: characters.join("") } : { cancelled: true });
             else close();
           } else if (asking) {
             if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
@@ -407,6 +417,8 @@ async function dialog(ui: ExtensionUIContext, request: Request, signal?: AbortSi
           signal?.removeEventListener("abort", abort);
           characters = [];
           paste = undefined;
+          // On /reload, Pi removes the dialog without waiting for an answer.
+          settle({ cancelled: true });
         },
       };
       return component;

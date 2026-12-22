@@ -60,6 +60,8 @@ export interface Dialog {
   text(): string;
   /** Types text, then presses Enter. */
   submit(text?: string): void;
+  /** Removes the dialog without an answer, as Pi does on `/reload`. */
+  remove(): void;
   /** The dialog's answer, once it closes. */
   closed: Promise<unknown>;
 }
@@ -106,6 +108,10 @@ export class Terminal {
       });
       const dialog: Dialog = {
         closed,
+        // Like Pi, disposes the component once, whether the dialog closes or is removed.
+        remove: () => {
+          if (this.openDialogs.delete(dialog)) component.dispose();
+        },
         text: () => component.render(80).join("\n"),
         submit: (text) => {
           if (text) component.handleInput(text);
@@ -113,8 +119,7 @@ export class Terminal {
         },
       };
       const component = factory(tui, theme, keybindings, (result) => {
-        this.openDialogs.delete(dialog);
-        component.dispose();
+        dialog.remove();
         finish(result);
       });
       this.dialogs.push(dialog);

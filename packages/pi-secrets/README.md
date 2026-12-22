@@ -25,6 +25,10 @@ The assistant never sees the values:
 
 `ask_secret` and `show_secret` open dialogs, so they need Pi's interactive mode. `load_secrets` opens none, so it works in `pi -p` too.
 
+Copying uses `pbcopy` on macOS and `wl-copy`, `xclip` or `xsel` on Linux.
+
+Redaction only catches exact values: encoded or partial secrets in an output stay visible. Clipboard history and terminal recordings can keep the values you display.
+
 ## Subagents
 
 A main agent shares its secrets with the subagents it runs in the same Pi process, such as those of [`@gotgenes/pi-subagents`](https://www.npmjs.com/package/@gotgenes/pi-subagents):
@@ -34,10 +38,6 @@ A main agent shares its secrets with the subagents it runs in the same Pi proces
 - A subagent's secrets stay after it ends. All of them are erased when the main session ends, or on `/new`, `/resume`, `/fork` and `/reload`.
 
 Any subagent that has `run_with_secrets` in its `tools:` list can use every shared secret. Give it only to agents you trust with them. Subagents in separate Pi processes keep their own secrets and can use `load_secrets`.
-
-Copying uses `pbcopy` on macOS and `wl-copy`, `xclip` or `xsel` on Linux.
-
-Redaction only catches exact values: encoded or partial secrets in an output stay visible. Clipboard history and terminal recordings can keep the values you display.
 
 ## Skill
 

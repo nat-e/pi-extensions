@@ -34,11 +34,11 @@ flowchart LR
 
 Pi evaluates the extension separately for each agent, so module variables aren't reliably shared. The open vaults live on `globalThis`, under a `Symbol.for` key, indexed by session ID.
 
-**Finding the vault.** When a session starts:
+**Finding the vault.** When a session starts, or first uses the extension if Pi announced no start, as in some SDK sessions:
 - If its header's `parentSession` is the ID of a session in an open vault, it joins that vault. Its own ID then leads there too, so nested subagents would join it as well.
 - Otherwise it opens its own. This covers main sessions, forks (whose `parentSession` is a file path) and subagents in separate processes. An empty ID never matches.
 
-**Closing it.** Only the session that opened a vault closes it. Closing erases the stored secrets, closes its dialogs and refuses new secrets. A subagent still finishing keeps hiding the old values from its output until it ends too. A subagent that ends just leaves.
+**Closing it.** Only the session that opened a vault closes it. Closing erases the stored secrets, closes its dialogs and refuses new secrets. Every session keeps hiding the old values, even after it ends: a stopped agent's command can still be finishing. A subagent that ends just leaves.
 
 ```mermaid
 sequenceDiagram
@@ -63,15 +63,22 @@ sequenceDiagram
 `vault.ts` exports:
 
 ```ts
+/** Whether a value was stored: "replaced" if its name had a different one, "closed" if the main session has ended. */
+export type StoreResult = "added" | "replaced" | "closed";
+
 /** Secrets shared by a main session and its subagents in the same process. */
 export interface Vault {
-  /** Stores a value under a name and hides it from outputs. Tells whether it replaced a different value. Does nothing once closed. */
-  store(name: string, value: string): { replaced: boolean };
+  /** Stores a value under a name and hides it from outputs. Does nothing once closed. */
+  store(name: string, value: string): StoreResult;
   get(name: string): string | undefined;
   /** Every stored secret, as environment variables. */
   env(): Record<string, string>;
-  /** Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. */
-  scrub<T extends JsonValue>(value: T): T;
+  /**
+   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. Returns the same
+   * object when nothing changed.
+   */
+  scrub(text: string): string;
+  scrub(value: JsonValue): JsonValue;
   /** Whether dialogs can open: the vault is open and its main session runs in the terminal app (`ctx.mode` is "tui"). */
   readonly hasTerminal: boolean;
   /**
@@ -111,6 +118,8 @@ The tools keep their names and parameters. Their behavior changes as follows:
 | A dialog is already open | The next one waits. `show_secret` copies to the clipboard only when its own dialog opens. |
 | The subagent is stopped while its dialog is open or waiting | The dialog closes or never opens; nothing is stored |
 | A name gets a different value | The new value wins for every agent. `ask_secret`, `show_secret` and `load_secrets` name each secret they replaced. The old value stays hidden. |
+| The main session ends before the secret is stored | Error: the main session has ended and nothing was stored. A dialog still open or waiting is cancelled instead. |
+| Pi removes a dialog without an answer, as on `/reload` | Same as cancelling: nothing is stored |
 | `load_secrets` fails in a subagent | You see the command's error in your terminal; the subagent only learns that it failed |
 
 The skill, the tool descriptions and the README explain sharing, and that agents pass each other only the `$NAME`, never the value.
@@ -126,7 +135,7 @@ The skill, the tool descriptions and the README explain sharing, and that agents
 **Assumed defaults** *(overrule during review)*:
 - **Dialogs open at once,** even while you're typing in the chat.
 - **Dialogs say "a subagent", not which one:** Pi gives the extension no reliable way to find the agent's name.
-- **Values stay hidden after the main session closes,** for as long as a subagent is still finishing. Otherwise its last output could save a secret to its session file.
+- **Values stay hidden after the sessions end,** as a subagent's last command may still be finishing. Otherwise its output could save a secret to its session file.
 - **A subagent's `load_secrets` errors appear in your terminal.** Today they are lost.
 - **`/new`, `/resume`, `/fork` and `/reload` erase secrets,** as today. `@gotgenes/pi-subagents` also ends its subagents then.
 

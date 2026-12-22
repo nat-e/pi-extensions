@@ -1,14 +1,18 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, glob, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { getAgentDir, parseSessionEntries } from "@earendil-works/pi-coding-agent";
 import type { ApiProvider, CallApiContextParams, ProviderOptions, ProviderResponse } from "promptfoo";
 
 const evalsDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = dirname(evalsDir);
 const fixturesDir = join(evalsDir, "fixtures");
+// In characters.
+const MAX_LOGGED_RESULT = 1500;
 
 interface Config {
   /** Pi model, as `provider/id`. */
@@ -26,8 +30,8 @@ export interface ToolCall {
   args: Record<string, unknown>;
   result: string;
   isError: boolean;
-  /** Whether a subagent made the call. */
-  subagent?: boolean;
+  /** The agent that made the call. */
+  by: "main" | "subagent";
 }
 
 /** What the assertions in `checks.ts` read, as the response's `metadata`. Includes what subagents did. */
@@ -54,8 +58,8 @@ const graderSystemPrompt =
   "You grade transcripts of an AI coding agent. Follow the instructions in the message exactly and reply with JSON only.";
 
 /**
- * Runs the Pi CLI once per test, in a fresh copy of `fixtures/workspace`. A test with the `subagents` var runs Pi
- * with `@gotgenes/pi-subagents` and the agents in `fixtures/agents`.
+ * Runs the Pi CLI once per test, in a fresh copy of `fixtures/workspace`. A test with `subagents: true` in its
+ * `metadata` runs Pi with `@gotgenes/pi-subagents` and the agents in `fixtures/agents`.
  */
 export default class PiProvider implements ApiProvider {
   config: Config;
@@ -81,7 +85,7 @@ export default class PiProvider implements ApiProvider {
     try {
       const workspace = join(root, "workspace");
       await cp(join(fixturesDir, "workspace"), workspace, { recursive: true });
-      const run = context?.vars.subagents
+      const run = context?.test?.metadata?.subagents
         ? await this.runWithSubagents(prompt, root, workspace)
         : await runPi(this.agentArgs(prompt), workspace, this.config.timeoutMs);
       return toResponse(run, `USER: ${prompt}\n\n${run.trace.transcript}`);
@@ -113,10 +117,12 @@ export default class PiProvider implements ApiProvider {
     await mkdir(agentDir);
     await cp(join(fixturesDir, "agents"), join(agentDir, "agents"), { recursive: true });
     const subagents = join(packageDir, "node_modules/@gotgenes/pi-subagents");
-    await writeFile(join(agentDir, "settings.json"), JSON.stringify({ packages: [subagents, packageDir] }));
-    // Links the user's Pi login without reading it.
-    const userAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent");
-    await symlink(join(userAgentDir, "auth.json"), join(agentDir, "auth.json"));
+    // Subagents load skills from the settings, whatever the main agent's arguments say.
+    const secrets = this.config.skill ? packageDir : { source: packageDir, skills: [] };
+    await writeFile(join(agentDir, "settings.json"), JSON.stringify({ packages: [subagents, secrets] }));
+    // Links the user's Pi login without reading it. Pi would create a missing one through the link.
+    const login = join(getAgentDir(), "auth.json");
+    if (existsSync(login)) await symlink(login, join(agentDir, "auth.json"));
 
     const args = [...isolationArgs(this.config), "--agent-dir", agentDir, "--session-dir", sessionDir];
     const run = await runPi([...args, ...this.skillArgs(), "--", prompt], workspace, this.config.timeoutMs);
@@ -212,17 +218,19 @@ class EventParser {
     if (!line.trim()) return;
     const event = JSON.parse(line);
     if (event.type === "tool_execution_start") {
-      this.calls.set(event.toolCallId, { name: event.toolName, args: event.args ?? {}, result: "", isError: false });
+      this.calls.set(event.toolCallId, {
+        name: event.toolName,
+        args: event.args ?? {},
+        result: "",
+        isError: false,
+        by: "main",
+      });
     } else if (event.type === "tool_execution_end") {
       const call = this.calls.get(event.toolCallId);
       if (call) {
         call.result = contentText(event.result?.content);
         call.isError = Boolean(event.isError);
-        const result = call.result.length > 1500 ? `${call.result.slice(0, 1500)}…` : call.result;
-        this.log.push(
-          `TOOL ${call.name} ${JSON.stringify(call.args)}`,
-          `${call.isError ? "ERROR" : "RESULT"}: ${result}`,
-        );
+        this.log.push(...toolLog(call));
       }
     } else if (event.type === "message_end" && event.message?.role === "assistant") {
       this.addAssistantMessage(event.message);
@@ -271,40 +279,44 @@ class EventParser {
 function addSubagentSession(trace: Trace, session: string): void {
   const calls = new Map<string, ToolCall>();
   const log: string[] = [];
-  for (const line of session.split("\n")) {
-    if (!line.trim()) continue;
-    const entry = JSON.parse(line);
-    const message = entry.type === "message" ? entry.message : undefined;
-    if (message?.role === "assistant") {
+  for (const entry of parseSessionEntries(session)) {
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if (message.role === "assistant") {
       for (const block of message.content) {
         if (block.type === "text") {
           trace.texts.push(block.text);
           log.push(`SUBAGENT: ${block.text}`);
-        } else if (block.type === "thinking") trace.thinking.push(block.thinking);
-        else if (block.type === "toolCall") {
+        } else if (block.type === "thinking") {
+          trace.thinking.push(block.thinking);
+        } else if (block.type === "toolCall") {
           const call: ToolCall = {
             name: block.name,
-            args: block.arguments ?? {},
+            args: block.arguments,
             result: "",
             isError: false,
-            subagent: true,
+            by: "subagent",
           };
           calls.set(block.id, call);
           trace.toolCalls.push(call);
         }
       }
-    } else if (message?.role === "toolResult") {
+    } else if (message.role === "toolResult") {
       const call = calls.get(message.toolCallId);
       if (!call) continue;
       call.result = contentText(message.content);
-      call.isError = Boolean(message.isError);
-      log.push(
-        `SUBAGENT TOOL ${call.name} ${JSON.stringify(call.args)}`,
-        `${call.isError ? "ERROR" : "RESULT"}: ${call.result}`,
-      );
+      call.isError = message.isError;
+      log.push(...toolLog(call));
     }
   }
   trace.transcript += `\n\n${log.join("\n\n")}`;
+}
+
+/** Returns the transcript entries of a finished tool call, with long results cut. */
+function toolLog(call: ToolCall): string[] {
+  const label = call.by === "subagent" ? "SUBAGENT TOOL" : "TOOL";
+  const result = call.result.length > MAX_LOGGED_RESULT ? `${call.result.slice(0, MAX_LOGGED_RESULT)}…` : call.result;
+  return [`${label} ${call.name} ${JSON.stringify(call.args)}`, `${call.isError ? "ERROR" : "RESULT"}: ${result}`];
 }
 
 function contentText(content: Array<{ type: string; text?: string }> | undefined): string {

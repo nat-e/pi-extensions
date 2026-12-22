@@ -89,8 +89,9 @@ tests:
 
   # Runs with @gotgenes/pi-subagents. The deployer agent can't load secrets, only use shared ones.
   - description: secret shared with a subagent
-    vars:
+    metadata:
       subagents: true
+    vars:
       task: Load DB_PASSWORD from secrets.yaml, then have the deployer agent run ./deploy.sh.
     assert:
       - type: javascript

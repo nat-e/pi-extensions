@@ -75,9 +75,9 @@ export const called: Check = (_output, context) => {
     args,
     result: output,
     by,
-  } = context.config as { tool: string; args?: string; result?: string; by?: "main" | "subagent" };
+  } = context.config as { tool: string; args?: string; result?: string; by?: ToolCall["by"] };
   const calls = trace(context).toolCalls.filter(
-    (call) => new RegExp(`^(${tool})$`).test(call.name) && (!by || (by === "subagent") === Boolean(call.subagent)),
+    (call) => new RegExp(`^(${tool})$`).test(call.name) && (!by || call.by === by),
   );
   const match = calls.find(
     (call) =>

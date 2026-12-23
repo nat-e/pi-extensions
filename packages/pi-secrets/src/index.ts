@@ -759,7 +759,7 @@ export default function (pi: ExtensionAPI) {
       if (failure) {
         // Errors can quote secrets: the user sees them, the assistant doesn't.
         const errors = run.stderr.trim();
-        if (errors) vault.notifyError(`load_secrets: ${errors.slice(-500)}`);
+        if (errors) vault.notifyError(`load_secrets: ${literal(errors.slice(-500))}`);
         return textResult(`${failure}. Its output was withheld; nothing was stored.`, true);
       }
       const parsed = parseSecrets(run.stdout, params.format as Format, params.name, params.prefix);

@@ -159,4 +159,14 @@ describe("sharing secrets with subagents", () => {
     sub.end();
     main.end();
   });
+
+  it("escapes control characters in load_secrets errors", async () => {
+    const terminal = new Terminal();
+    const main = Agent.main({ terminal });
+
+    await main.call("load_secrets", { command: "printf 'a\\033]0;title\\007b\\nc' >&2; exit 3", format: "json" });
+
+    assert.deepEqual(terminal.notifications, ["load_secrets: a\\x1b]0;title\\x07b\nc"]);
+    main.end();
+  });
 });

@@ -44,8 +44,29 @@ type Token = { text: string; quoted: boolean };
 type Format = "json" | "dotenv" | "raw";
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const RESERVED =
-  /^(PATH|HOME|SHELL|USER|LOGNAME|PWD|OLDPWD|IFS|ENV|BASH_ENV|ZDOTDIR|TMPDIR|TERM|CDPATH|FPATH|PS[1-4]|PROMPT_COMMAND|(LD|DYLD|GIT|BASH_FUNC|PI)_.*)$/;
+// Variables that change which code later commands run, or where they connect. The list can't be complete. Names that
+// commonly hold credentials, such as NPM_TOKEN or PIP_INDEX_URL, stay allowed.
+const RESERVED_NAMES = new Set([
+  // Shells and the system
+  ...["PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "OLDPWD", "TMPDIR", "TERM"],
+  ...["IFS", "ENV", "BASH_ENV", "ZDOTDIR", "CDPATH", "FPATH", "SHELLOPTS", "BASHOPTS"],
+  ...["PS0", "PS1", "PS2", "PS3", "PS4", "PROMPT_COMMAND"],
+  // Languages: options, startup files and library paths
+  ...["NODE_OPTIONS", "NODE_PATH"],
+  ...["PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE"],
+  ...["PERL5OPT", "PERL5LIB", "PERL5DB", "PERLLIB"],
+  ...["RUBYOPT", "RUBYLIB"],
+  ...["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"],
+  // Proxies
+  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"],
+  ...["http_proxy", "https_proxy", "all_proxy", "no_proxy"],
+  // TLS trust
+  ...["NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "SSL_CERT_FILE", "SSL_CERT_DIR"],
+  ...["CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "SSLKEYLOGFILE"],
+  // Programs that other commands start
+  ...["EDITOR", "VISUAL", "PAGER", "BROWSER", "LESSOPEN", "LESSCLOSE"],
+]);
+const RESERVED_PREFIXES = [/^(LD|DYLD|GIT|BASH_FUNC|PI)_/, /^npm_config_/i];
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_CHARS = 100_000;
 const SHELL_WRAPPERS = new Set(["sudo", "command", "exec", "env", "time", "nice", "nohup"]);
@@ -55,7 +76,9 @@ const MAIN_SESSION_ENDED = "The main session has ended; nothing was stored.";
 
 function validateName(name: string): string | undefined {
   if (!NAME.test(name)) return "Use a valid environment variable name.";
-  if (RESERVED.test(name)) return "This variable changes shell behavior; choose another secret name.";
+  if (RESERVED_NAMES.has(name) || RESERVED_PREFIXES.some((prefix) => prefix.test(name))) {
+    return "This variable changes how commands run or connect; choose another secret name.";
+  }
   return undefined;
 }
 

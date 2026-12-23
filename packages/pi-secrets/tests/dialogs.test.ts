@@ -183,6 +183,17 @@ describe("secret dialogs", () => {
     assert.doesNotMatch((await asked).content[0].text, /replacing/);
   });
 
+  it("refuses the name of a variable that changes how commands run", async () => {
+    const asked = await ask(main, "NODE_OPTIONS");
+
+    assert.equal(
+      asked.content[0].text,
+      "This variable changes how commands run or connect; choose another secret name.",
+    );
+    assert.equal(asked.isError, true);
+    assert.deepEqual(terminal.dialogs, []);
+  });
+
   it("shows a value with a null byte, but doesn't store it", async () => {
     const command = "printf 'topsecret\\0value123'";
     const shown = main.call("show_secret", { name: "BIN", reason: "to read it", command });

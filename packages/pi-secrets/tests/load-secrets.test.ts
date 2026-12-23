@@ -66,6 +66,28 @@ describe("load_secrets", () => {
     assert.match(text, /^Loaded \$A, \$D, \$E for .* Skipped: line 2 \(empty\), line 3 \(empty\)\.$/);
     assert.equal(await agent.run(`${holds("D", "padded==")}; ${holds("E", "ends-with=")}`), "yes\nyes");
   });
+
+  // Such a value would change what later commands run, load or connect to.
+  it("refuses the names of variables that change how commands run", async () => {
+    const names = [
+      ...["PATH", "BASH_ENV", "SHELLOPTS", "LD_PRELOAD", "GIT_SSH_COMMAND"],
+      ...["NODE_OPTIONS", "PYTHONSTARTUP", "PERL5OPT", "RUBYOPT", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS"],
+      ...["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"],
+      ...["SSL_CERT_FILE", "EDITOR", "PAGER", "npm_config_script_shell", "NPM_CONFIG_REGISTRY"],
+    ];
+    const result = await load({ command: `printf '%s=dummy-value\\n' ${names.join(" ")}`, format: "dotenv" });
+
+    const skipped = names.map((name) => `${name} (invalid or reserved name)`).join(", ");
+    assert.deepEqual(result, { text: `Nothing stored. Skipped: ${skipped}.`, isError: true });
+  });
+
+  it("accepts names that commonly hold credentials", async () => {
+    const names = ["NPM_TOKEN", "NODE_AUTH_TOKEN", "PIP_INDEX_URL", "PROXY_PASSWORD", "user"];
+    const { text } = await load({ command: `printf '%s=dummy-value\\n' ${names.join(" ")}`, format: "dotenv" });
+
+    assert.ok(text.startsWith(`Loaded ${names.map((name) => `$${name}`).join(", ")} for`), text);
+    assert.doesNotMatch(text, /Skipped/);
+  });
 });
 
 function quote(text: string): string {

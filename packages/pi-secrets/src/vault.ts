@@ -6,22 +6,28 @@ export const MIN_SCRUB_LENGTH = 4;
 // Lines of a multi-line value, such as a PEM key, stay hidden when an output reflows it.
 const MIN_LINE_SCRUB_LENGTH = 16;
 
-/** Outcome of storing a value: "replaced" if its name had a different one, "closed" if the main session has ended. */
-export type StoreResult = "stored" | "replaced" | "closed";
+/**
+ * Outcome of storing a value. "replaced": its name had a different one. "null-byte": refused, because an environment
+ * variable can't hold it. "closed": refused, because the main session has ended.
+ */
+export type StoreResult = "stored" | "replaced" | "null-byte" | "closed";
 
 /** Secrets shared by a main session and its subagents in the same process. */
 export interface Vault {
-  /** Stores a value under a name and hides it from outputs. Does nothing once closed. */
+  /** Stores a value under a name and hides it from outputs. Changes nothing when it refuses the value. */
   store(name: string, value: string): StoreResult;
   get(name: string): string | undefined;
   /** Every stored secret, as environment variables. */
   env(): Record<string, string>;
   /**
-   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. Returns the same
-   * object when nothing changed.
+   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside an object, keys included. An
+   * object JSON.stringify converts, such as a class instance, becomes its JSON form if that held a value. Returns the
+   * same object when nothing changed, as when scrubbing twice. Throws an error that quotes nothing if it fails: withhold
+   * the value then.
    */
   scrub(text: string): string;
   scrub(value: JsonValue): JsonValue;
+  scrub(value: unknown): unknown;
   /** Whether dialogs can open: the vault is open and its main session runs in the terminal app (`ctx.mode` is "tui"). */
   readonly hasTerminal: boolean;
   /**
@@ -49,7 +55,7 @@ export interface Membership {
 // Pi evaluates the extension once per session, so module variables aren't shared: the open vaults live on
 // globalThis, under the ID of every session in them. Change the key's version when the Vault interface changes:
 // a subagent may load another version of this package.
-const REGISTRY_KEY = Symbol.for("@nat-e/pi-secrets/vaults/v1");
+const REGISTRY_KEY = Symbol.for("@nat-e/pi-secrets/vaults/v2");
 const registry = sharedRegistry();
 
 function sharedRegistry(): Map<string, Vault> {
@@ -92,9 +98,13 @@ export function enterVault(ctx: ExtensionContext): Membership {
 
 class SharedVault implements Vault {
   private readonly values = new Map<string, string>();
-  // Every value stored stays hidden, even after its name gets a new value.
+  // Maps every text to hide to its placeholder. A value stays here even after its name gets a new one.
   private readonly hidden = new Map<string, string>();
-  private pattern: RegExp | undefined;
+  // Every placeholder an output can have. An output can be scrubbed twice, and a value matched inside a placeholder
+  // would be revealed.
+  private readonly placeholders = new Set<string>();
+  // The texts to hide and the placeholders, by their first MIN_SCRUB_LENGTH characters, longest first. Built on first use.
+  private matchesByStart?: Map<string, string[]>;
   // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
   private readonly closing = new AbortController();
@@ -111,6 +121,7 @@ class SharedVault implements Vault {
 
   store(name: string, value: string): StoreResult {
     if (!this.owner) return "closed";
+    if (value.includes("\0")) return "null-byte";
     const previous = this.values.get(name);
     this.values.set(name, value);
     const lines = value.includes("\n")
@@ -119,10 +130,13 @@ class SharedVault implements Vault {
           .map((line) => line.trim())
           .filter((line) => line.length >= MIN_LINE_SCRUB_LENGTH)
       : [];
+    const placeholder = `[secret:${name}]`;
     for (const part of [value, ...lines]) {
-      if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, name);
+      if (part.length < MIN_SCRUB_LENGTH) continue;
+      this.hidden.set(part, placeholder);
+      this.placeholders.add(placeholder);
     }
-    this.pattern = undefined;
+    this.matchesByStart = undefined;
     return previous === undefined || previous === value ? "stored" : "replaced";
   }
 
@@ -136,21 +150,15 @@ class SharedVault implements Vault {
 
   scrub(text: string): string;
   scrub(value: JsonValue): JsonValue;
-  scrub(value: JsonValue): JsonValue {
+  scrub(value: unknown): unknown;
+  scrub(value: unknown): unknown {
     if (this.hidden.size === 0) return value;
-    if (typeof value === "string") return this.scrubText(value);
-    if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) {
-      const next = value.map((item) => this.scrub(item));
-      return next.some((item, index) => item !== value[index]) ? next : value;
+    try {
+      return this.scrubValue(value);
+    } catch {
+      // The original error can quote a secret.
+      throw new Error("Scrubbing failed.");
     }
-    let changed = false;
-    const next: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(value)) {
-      next[key] = this.scrub(item);
-      if (next[key] !== item) changed = true;
-    }
-    return changed ? next : value;
   }
 
   async withTerminal<T>(
@@ -188,22 +196,73 @@ class SharedVault implements Vault {
     this.owner = undefined;
   }
 
-  // One pass, longest value first, so a value never matches inside another's placeholder.
+  private scrubValue(value: unknown): unknown {
+    if (typeof value === "string") return this.scrubText(value);
+    if (typeof value !== "object" || value === null) return value;
+    // JSON writes binary data as numbers, never as text.
+    if (ArrayBuffer.isView(value)) return value;
+    if (hasToJson(value)) return this.scrubJsonForm(value);
+    if (Array.isArray(value)) {
+      const next = value.map((item) => this.scrubValue(item));
+      return next.some((item, index) => !Object.is(item, value[index])) ? next : value;
+    }
+    if (!isPlainObject(value)) return this.scrubJsonForm(value);
+    const entries = Object.entries(value);
+    const next = entries.map(([key, item]) => [this.scrubText(key), this.scrubValue(item)] as const);
+    const changed = next.some(([key, item], index) => key !== entries[index][0] || !Object.is(item, entries[index][1]));
+    return changed ? Object.fromEntries(next) : value;
+  }
+
+  // Scrubs what Pi would save of an object that JSON.stringify converts, such as a URL or a class instance.
+  private scrubJsonForm(value: object): unknown {
+    const json = JSON.stringify(value);
+    // Pi saves nothing of an object whose toJSON returns undefined.
+    if (json === undefined) return value;
+    const form: unknown = JSON.parse(json);
+    const next = this.scrubValue(form);
+    return Object.is(next, form) ? value : next;
+  }
+
+  // One pass, longest text first, so a value never matches inside a placeholder. Not a RegExp: V8 refuses one built from
+  // a large value, and its error quotes them all.
   private scrubText(text: string): string {
-    if (text.length < MIN_SCRUB_LENGTH) return text;
-    this.pattern ??= new RegExp(
-      [...this.hidden.keys()]
-        .sort((a, b) => b.length - a.length)
-        .map((value) => escapeRegExp(value))
-        .join("|"),
-      "g",
-    );
-    return text.replace(this.pattern, (match) => `[secret:${this.hidden.get(match)}]`);
+    this.matchesByStart ??= groupByStart(new Set([...this.hidden.keys(), ...this.placeholders]));
+    const pieces: string[] = [];
+    let copied = 0;
+    let position = 0;
+    while (position + MIN_SCRUB_LENGTH <= text.length) {
+      const candidates = this.matchesByStart.get(text.slice(position, position + MIN_SCRUB_LENGTH));
+      const match = candidates?.find((candidate) => text.startsWith(candidate, position));
+      if (match === undefined) {
+        position++;
+        continue;
+      }
+      const placeholder = this.hidden.get(match);
+      if (placeholder !== undefined) {
+        pieces.push(text.slice(copied, position), placeholder);
+        copied = position + match.length;
+      }
+      position += match.length;
+    }
+    return copied === 0 ? text : pieces.join("") + text.slice(copied);
   }
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Returns whether JSON.stringify replaces an object with the result of its toJSON method. */
+function hasToJson(value: object): boolean {
+  return "toJSON" in value && typeof value.toJSON === "function";
+}
+
+/** Returns whether an object is like those JSON.parse makes, including one from another realm, such as a sandbox. */
+function isPlainObject(value: object): value is Record<string, unknown> {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+/** Groups values by their first MIN_SCRUB_LENGTH characters, longest first. */
+function groupByStart(values: Iterable<string>): Map<string, string[]> {
+  const longestFirst = [...values].sort((a, b) => b.length - a.length);
+  return Map.groupBy(longestFirst, (value) => value.slice(0, MIN_SCRUB_LENGTH));
 }
 
 /** Resolves when `promise` settles or `signal` aborts. */

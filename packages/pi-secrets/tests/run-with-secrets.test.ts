@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { Agent } from "./harness.ts";
 
 describe("run_with_secrets", () => {
@@ -67,5 +68,53 @@ describe("run_with_secrets", () => {
     } finally {
       await chmod(locked, 0o700);
     }
+  });
+
+  it("reports a command that can't start, without the reason's details", async () => {
+    const result = await execute({ command: "echo command-text\0" });
+
+    assert.equal(result.content[0].text.trim(), "Exit code: 1\n\nThe command couldn't start (ERR_INVALID_ARG_VALUE).");
+    assert.equal(result.isError, true);
+  });
+
+  describe("with a process that leaves its group and keeps the output open", () => {
+    // Writes the process's ID to a file: killing the command's group doesn't stop it, so the test must.
+    const command = "perl -e 'use POSIX; if (!fork) { POSIX::setsid(); print STDERR $$; sleep 5 }' 2>left; sleep 5";
+    const isOpen = (resource: string) => resource === "ProcessWrap" || resource === "PipeWrap";
+    const openHandles = () => process.getActiveResourcesInfo().filter(isOpen);
+    let handlesBefore: string[];
+    let start: number;
+
+    beforeEach(() => {
+      handlesBefore = openHandles();
+      start = performance.now();
+    });
+    afterEach(async () => {
+      const pid = Number(await readFile(join(folder, "left"), "utf8"));
+      // An empty file gives 0, which would kill the test's own group.
+      assert.ok(Number.isInteger(pid) && pid > 0, "the process wrote no ID");
+      process.kill(pid);
+      await rm(join(folder, "left"));
+    });
+    const assertStopped = async () => {
+      assert.ok(performance.now() - start < 3000, "waited for the process");
+      // The pipes close a few event loop turns later.
+      await setTimeout(100);
+      assert.deepEqual(openHandles(), handlesBefore);
+    };
+
+    it("stops at the timeout", async () => {
+      const result = await execute({ command, cwd: folder, timeout_seconds: 1 });
+
+      assert.equal(result.content[0].text, "Command timed out; partial output was withheld.");
+      await assertStopped();
+    });
+
+    it("stops when aborted", async () => {
+      const result = await agent.call("run_with_secrets", { command, cwd: folder }, AbortSignal.timeout(500));
+
+      assert.equal(result.content[0].text, "Command aborted.");
+      await assertStopped();
+    });
   });
 });

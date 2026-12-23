@@ -1,6 +1,7 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
 import { access, constants, stat } from "node:fs/promises";
 import { basename } from "node:path";
+import type { Readable } from "node:stream";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ExtensionAPI,
@@ -43,18 +44,42 @@ type Token = { text: string; quoted: boolean };
 type Format = "json" | "dotenv" | "raw";
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const RESERVED =
-  /^(PATH|HOME|SHELL|USER|LOGNAME|PWD|OLDPWD|IFS|ENV|BASH_ENV|ZDOTDIR|TMPDIR|TERM|CDPATH|FPATH|PS[1-4]|PROMPT_COMMAND|(LD|DYLD|GIT|BASH_FUNC|PI)_.*)$/;
+// Variables that change which code later commands run, or where they connect. The list can't be complete. Names that
+// commonly hold credentials, such as NPM_TOKEN or PIP_INDEX_URL, stay allowed.
+const RESERVED_NAMES = new Set([
+  // Shells and the system
+  ...["PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "OLDPWD", "TMPDIR", "TERM"],
+  ...["IFS", "ENV", "BASH_ENV", "ZDOTDIR", "CDPATH", "FPATH", "SHELLOPTS", "BASHOPTS"],
+  ...["PS0", "PS1", "PS2", "PS3", "PS4", "PROMPT_COMMAND"],
+  // Languages: options, startup files and library paths
+  ...["NODE_OPTIONS", "NODE_PATH"],
+  ...["PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE"],
+  ...["PERL5OPT", "PERL5LIB", "PERL5DB", "PERLLIB"],
+  ...["RUBYOPT", "RUBYLIB"],
+  ...["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"],
+  // Proxies
+  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"],
+  ...["http_proxy", "https_proxy", "all_proxy", "no_proxy"],
+  // TLS trust
+  ...["NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "SSL_CERT_FILE", "SSL_CERT_DIR"],
+  ...["CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "SSLKEYLOGFILE"],
+  // Programs that other commands start
+  ...["EDITOR", "VISUAL", "PAGER", "BROWSER", "LESSOPEN", "LESSCLOSE"],
+]);
+const RESERVED_PREFIXES = [/^(LD|DYLD|GIT|BASH_FUNC|PI)_/, /^npm_config_/i];
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_CHARS = 100_000;
 const SHELL_WRAPPERS = new Set(["sudo", "command", "exec", "env", "time", "nice", "nohup"]);
 const SUBSHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 const NO_TERMINAL = "Secret dialogs require an interactive Pi session.";
 const MAIN_SESSION_ENDED = "The main session has ended; nothing was stored.";
+const WITHHELD = "The stored secrets couldn't be hidden, so this output was withheld.";
 
 function validateName(name: string): string | undefined {
   if (!NAME.test(name)) return "Use a valid environment variable name.";
-  if (RESERVED.test(name)) return "This variable changes shell behavior; choose another secret name.";
+  if (RESERVED_NAMES.has(name) || RESERVED_PREFIXES.some((prefix) => prefix.test(name))) {
+    return "This variable changes how commands run or connect; choose another secret name.";
+  }
   return undefined;
 }
 
@@ -230,7 +255,9 @@ async function copy(value: string, signal?: AbortSignal): Promise<boolean> {
   return false;
 }
 
-// Reads a secrets command's output as [name, value] pairs. Errors never quote the output.
+// Reads a secrets command's output as [name, value] pairs. Errors never quote the output. A dotenv line without a value
+// is skipped by number, not name: read as dotenv, a bare base64 secret such as c2VjcmV0= becomes a name.
+// A value of only = signs is refused: with == padding, the secret would become a name with the value "=".
 function parseSecrets(
   output: string,
   format: Format,
@@ -270,14 +297,15 @@ function parseSecrets(
     const text = line.trim();
     if (!text || text.startsWith("#")) continue;
     const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(text);
-    if (!match) return { error: `Line ${index + 1} is not KEY=VALUE.` };
+    if (!match || /^=[=\s]*$/.test(match[2])) return { error: `Line ${index + 1} is not KEY=VALUE.` };
     let value = match[2];
     const quote = value[0];
     if ((quote === '"' || quote === "'") && value.length > 1 && value.endsWith(quote)) {
       value = value.slice(1, -1);
       if (quote === '"') value = value.replace(/\\n/g, "\n");
     }
-    entries.push([named(match[1]), value]);
+    if (value) entries.push([named(match[1]), value]);
+    else skipped.push(`line ${index + 1} (empty)`);
   }
   return { entries, skipped };
 }
@@ -445,6 +473,20 @@ async function folderProblem(folder: string): Promise<string | undefined> {
   }
 }
 
+const NOT_RUN: ShellResult = {
+  exitCode: 1,
+  stdout: "",
+  stderr: "",
+  timedOut: false,
+  aborted: false,
+  truncated: false,
+};
+
+/** Describes why a command couldn't start. Leaves out the error's message, which can quote the environment. */
+function startFailure(error: NodeJS.ErrnoException): string {
+  return `The command couldn't start (${error.code ?? "unknown error"}).`;
+}
+
 function runShell(
   command: string,
   cwd: string,
@@ -454,12 +496,18 @@ function runShell(
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
-      resolve({ exitCode: 1, stdout: "", stderr: "", timedOut: false, aborted: true, truncated: false });
+      resolve({ ...NOT_RUN, aborted: true });
       return;
     }
     const { shell, args } = getShellConfig();
     const env = { ...process.env, ...secrets };
-    const child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      resolve({ ...NOT_RUN, stderr: startFailure(error as Error) });
+      return;
+    }
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
     let outBytes = 0;
@@ -469,12 +517,6 @@ function runShell(
     let truncated = false;
     let settled = false;
 
-    const killTree = () => {
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {}
-    };
     const finish = (exitCode: number, errText?: string) => {
       if (settled) return;
       settled = true;
@@ -489,30 +531,46 @@ function runShell(
         truncated,
       });
     };
+    // Doesn't wait for "close": a process that left the group survives, and can keep the pipes open.
+    const stop = () => {
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // The group has already exited.
+        }
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      finish(1);
+    };
     const onAbort = () => {
       aborted = true;
-      killTree();
+      stop();
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      killTree();
+      stop();
     }, timeoutSeconds * 1000);
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    child.stdout?.on("data", (chunk: Buffer) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       if (outBytes + chunk.length > MAX_CAPTURE_BYTES) truncated = true;
       if (outBytes >= MAX_CAPTURE_BYTES) return;
       const take = chunk.subarray(0, MAX_CAPTURE_BYTES - outBytes);
       outChunks.push(take);
       outBytes += take.length;
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
+    child.stderr.on("data", (chunk: Buffer) => {
       if (errBytes >= MAX_CAPTURE_BYTES) return;
       const take = chunk.subarray(0, MAX_CAPTURE_BYTES - errBytes);
       errChunks.push(take);
       errBytes += take.length;
     });
-    child.on("error", (err) => finish(1, err.message));
+    child.on("error", (error) => {
+      finish(1, startFailure(error));
+    });
     child.on("close", (code) => finish(code ?? 1));
   });
 }
@@ -553,21 +611,36 @@ export default function (pi: ExtensionAPI) {
     return undefined;
   });
 
-  // Hide every stored secret, whichever agent stored it, from tool results.
+  // Hide every stored secret, whichever agent stored it, from tool results. The agent sees the content, a script the
+  // structured content, and Pi saves the details in the session file.
   pi.on("tool_result", (event, ctx) => {
-    const { vault } = session(ctx);
-    let changed = false;
-    const content = event.content.map((item) => {
-      if (item.type !== "text") return item;
-      const cleaned = vault.scrub(item.text);
-      if (cleaned === item.text) return item;
-      changed = true;
-      return { ...item, text: cleaned };
-    });
-    const structured = event.structuredContent !== undefined ? vault.scrub(event.structuredContent) : undefined;
-    if (structured !== event.structuredContent) changed = true;
-    if (!changed) return undefined;
-    return event.structuredContent !== undefined ? { content, structuredContent: structured } : { content };
+    try {
+      const { vault } = session(ctx);
+      // Pi accepts a result without content, whatever its types say. Other content that isn't an array throws here.
+      const content =
+        event.content === undefined
+          ? undefined
+          : event.content.map((item) => {
+              if (item.type !== "text") return item;
+              const text = vault.scrub(item.text);
+              return text === item.text ? item : { ...item, text };
+            });
+      const details = vault.scrub(event.details);
+      const structuredContent =
+        event.structuredContent === undefined ? undefined : vault.scrub(event.structuredContent);
+
+      const changed =
+        content?.some((item, index) => item !== event.content[index]) ||
+        details !== event.details ||
+        structuredContent !== event.structuredContent;
+      return changed ? { content, details, structuredContent } : undefined;
+    } catch {
+      // Pi uses the original result when a handler throws, or for any field left undefined.
+      return {
+        ...textResult(WITHHELD, true),
+        structuredContent: event.structuredContent === undefined ? undefined : WITHHELD,
+      };
+    }
   });
 
   pi.registerTool({
@@ -652,9 +725,16 @@ export default function (pi: ExtensionAPI) {
 
       const answer = await show({ mode: "show", name: params.name, reason: params.reason, value });
       if (!answer || answer.cancelled) return textResult("Cancelled. No secret stored.");
-      const result = captured && value ? vault.store(params.name, value) : undefined;
-      if (result === "closed") return textResult(MAIN_SESSION_ENDED, true);
-      let status = `${params.name} was shown privately${captured ? ` and is available to run_with_secrets as $${params.name}` : ""}${result === "replaced" ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`;
+      const stored = captured && value ? vault.store(params.name, value) : undefined;
+      if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
+      let status = `${params.name} was shown privately`;
+      if (stored === "null-byte") {
+        status += " but not stored, because it contains a null byte";
+      } else if (stored) {
+        status += ` and is available to run_with_secrets as $${params.name}`;
+      }
+      if (stored === "replaced") status += ", replacing its earlier value";
+      status += ". Its value was not returned to the assistant.";
       if (answer.copied === false) status += " Clipboard copy failed.";
       return textResult(status);
     },
@@ -691,7 +771,7 @@ export default function (pi: ExtensionAPI) {
       if (failure) {
         // Errors can quote secrets: the user sees them, the assistant doesn't.
         const errors = run.stderr.trim();
-        if (errors) vault.notifyError(`load_secrets: ${errors.slice(-500)}`);
+        if (errors) vault.notifyError(`load_secrets: ${literal(errors.slice(-500))}`);
         return textResult(`${failure}. Its output was withheld; nothing was stored.`, true);
       }
       const parsed = parseSecrets(run.stdout, params.format as Format, params.name, params.prefix);
@@ -708,6 +788,10 @@ export default function (pi: ExtensionAPI) {
         else {
           const stored = vault.store(name, value);
           if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
+          if (stored === "null-byte") {
+            skipped.push(`${name} (contains a null byte)`);
+            continue;
+          }
           if (stored === "replaced") replaced.push(name);
           loaded.push(name);
           if (value.length < MIN_SCRUB_LENGTH) short.push(name);
@@ -727,7 +811,7 @@ export default function (pi: ExtensionAPI) {
     name: "run_with_secrets",
     label: "Run With Secrets",
     description:
-      "Run a shell command with the stored secrets as environment variables and redact them from stdout and stderr. Secrets stored by the main session or its subagents all count. Decryption commands are blocked here: use load_secrets.",
+      "Run a shell command with the stored secrets as environment variables and redact their exact values from stdout and stderr; encoded or partial values stay visible. Secrets stored by the main session or its subagents all count. Common decryption commands are blocked here: use load_secrets.",
     promptSnippet: "Run a shell command with stored secrets as env vars and redact them from output",
     promptGuidelines: [
       "Use run_with_secrets for commands that need stored $NAME secrets, from ask_secret or load_secrets.",
@@ -753,8 +837,13 @@ export default function (pi: ExtensionAPI) {
       const run = await runShell(params.command, cwd, vault.env(), timeout, signal);
       if (run.aborted) return textResult("Command aborted.", true);
       if (run.timedOut) return textResult("Command timed out; partial output was withheld.", true);
-      const output = vault.scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`).slice(0, MAX_OUTPUT_CHARS);
-      return textResult(output, run.exitCode !== 0);
+      let output: string;
+      try {
+        output = vault.scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`);
+      } catch {
+        return textResult(WITHHELD, true);
+      }
+      return textResult(output.slice(0, MAX_OUTPUT_CHARS), run.exitCode !== 0);
     },
   });
 }

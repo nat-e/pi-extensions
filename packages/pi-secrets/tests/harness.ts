@@ -10,6 +10,11 @@ export interface Result {
   content: Array<{ type: string; text: string }>;
   isError?: boolean;
 }
+/** A tool's result, as Pi's `tool_result` event carries it. */
+export interface ToolResult extends Result {
+  details?: unknown;
+  structuredContent?: unknown;
+}
 type Execute = (
   toolCallId: string,
   params: Record<string, unknown>,
@@ -212,18 +217,33 @@ export class Agent {
     return this.call("load_secrets", { command: `printf %s '${value}'`, format: "raw", name });
   }
 
-  /** Runs a command with run_with_secrets and returns its output, after the exit code line. */
+  /** Runs a command with run_with_secrets and returns the output the agent sees, after the exit code line. */
   async run(command: string): Promise<string> {
-    const result = await this.call("run_with_secrets", { command });
+    const result = this.finalResult(await this.call("run_with_secrets", { command }));
     return result.content[0].text.replace(/^Exit code: \d+\n/, "").trim();
   }
 
   /** Returns a tool's text output as the agent would see it, once the extension hid the secrets. */
   seen(text: string): string {
-    const event = { type: "tool_result", content: [{ type: "text", text }] };
-    // The extension's tool_result handler returns text content for text content, or nothing when unchanged.
-    const results = this.emit(event) as Array<{ content: Array<{ text: string }> } | undefined>;
-    return results.find((result) => result)?.content[0].text ?? text;
+    const { content } = this.finalResult({ content: [{ type: "text", text }], isError: false });
+    return content[0].text;
+  }
+
+  /** Returns a tool's result as Pi gives it to the agent and saves it, once the extension's tool_result handler ran. */
+  finalResult(result: ToolResult): ToolResult {
+    const final = { ...result };
+    let changes: Partial<ToolResult> | undefined;
+    try {
+      // The extension has one tool_result handler, and Pi's types check that it returns such changes.
+      [changes] = this.emit({ type: "tool_result", ...result }) as Array<Partial<ToolResult> | undefined>;
+    } catch {
+      // Pi reports a handler's error to the user, then uses the result unchanged.
+    }
+    if (!changes) return final;
+    // Pi drops structured content when a handler returns content without it, and ignores undefined fields.
+    if (changes.content !== undefined) delete final.structuredContent;
+    const defined = Object.entries(changes).filter(([, value]) => value !== undefined);
+    return Object.assign(final, Object.fromEntries(defined));
   }
 
   private emit(event: { type: string; [field: string]: unknown }): unknown[] {

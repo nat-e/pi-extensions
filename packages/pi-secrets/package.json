@@ -1,7 +1,7 @@
 {
   "name": "@nat-e/pi-secrets",
   "version": "0.2.0",
-  "description": "Pi tools to enter, show and use secrets without putting their values into the conversation",
+  "description": "Pi tools to enter, show and use secrets while keeping their values out of the conversation",
   "type": "module",
   "license": "MIT",
   "keywords": [

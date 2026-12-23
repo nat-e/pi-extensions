@@ -5,7 +5,7 @@ Extensions for the [Pi](https://pi.dev) coding agent, published to npm under `@n
 | Package | What it adds |
 |---|---|
 | [`@nat-e/pi-usage`](packages/pi-usage) | A `/usage` command that shows how much of your Claude, ChatGPT and Google (Antigravity) subscription limits you've used. |
-| [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets without their values entering the conversation. |
+| [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets while keeping their values out of the conversation. They prevent accidents, not attacks. |
 
 Install one with `pi install npm:@nat-e/<package>`.
 

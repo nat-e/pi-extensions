@@ -14,11 +14,11 @@ Install one with `pi install npm:@nat-e/<package>`.
 
 ### `@nat-e/pi-usage`
 
-![@nat-e/pi-usage showing session and weekly usage limits for Claude, ChatGPT and Google](packages/pi-usage/docs/preview.png)
+![@nat-e/pi-usage showing session and weekly usage limits for Claude, ChatGPT and Google](packages/pi-usage/docs/demo.gif)
 
 ### `@nat-e/pi-secrets`
 
-![@nat-e/pi-secrets asking for API_KEY, loading WEBHOOK_SECRET with curl, redacting run_with_secrets output and displaying the secret privately](packages/pi-secrets/docs/preview.png)
+![@nat-e/pi-secrets asking for API_KEY, loading WEBHOOK_SECRET with curl, redacting run_with_secrets output and displaying the secret privately](packages/pi-secrets/docs/demo.gif)
 
 ## Development
 

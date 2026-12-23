@@ -1,13 +1,24 @@
 # pi-extensions
 
+[![CI](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Extensions for the [Pi](https://pi.dev) coding agent, published to npm under `@nat-e`.
 
 | Package | What it adds |
 |---|---|
-| [`@nat-e/pi-usage`](packages/pi-usage) | A `/usage` command that shows how much of your Claude, ChatGPT and Google (Antigravity) subscription limits you've used. |
-| [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets while keeping their values out of the conversation. They prevent accidents, not attacks. |
+| [`@nat-e/pi-usage`](packages/pi-usage) | A `/usage` command that shows your Claude, ChatGPT and Google (Antigravity) subscription limits on one screen. |
+| [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets while keeping their values out of the conversation. Prevents accidents, not attacks. |
 
 Install one with `pi install npm:@nat-e/<package>`.
+
+### `@nat-e/pi-usage`
+
+![@nat-e/pi-usage showing session and weekly usage limits for Claude, ChatGPT and Google](packages/pi-usage/docs/preview.png)
+
+### `@nat-e/pi-secrets`
+
+![@nat-e/pi-secrets asking for STAGING_API_KEY, running deploy.sh and redacting the secret in the output](packages/pi-secrets/docs/preview.png)
 
 ## Development
 

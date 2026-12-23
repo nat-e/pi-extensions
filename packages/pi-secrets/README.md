@@ -35,7 +35,7 @@ Copying uses `pbcopy` on macOS and `wl-copy`, `xclip` or `xsel` on Linux. Clipbo
 - **Only exact values are hidden.** An encoded, JSON-escaped or partial value stays visible to the assistant and in the session file. So does one shorter than 4 characters.
 - **Pi can save outputs to disk.** Its `bash` tool writes long outputs to a temporary file, with any secrets they contain.
 - **The decryption block is easy to get around.** It recognizes direct calls to `sops`, `age` and `chezmoi`, not scripts that call them or other tools, such as `gpg`, `pass`, `op` and `vault`.
-- **Load only files you trust.** Their names become environment variables, and some variables change how commands run. `load_secrets` refuses well-known ones, such as `PATH`, `NODE_OPTIONS` and `HTTPS_PROXY`, but can't know them all.
+- **Load only files you trust.** The names in them become environment variables, and some variables change how commands run. `load_secrets` refuses well-known ones, such as `PATH`, `NODE_OPTIONS` and `HTTPS_PROXY`, but can't know them all.
 
 ## Subagents
 

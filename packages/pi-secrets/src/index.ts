@@ -20,7 +20,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { enterVault, type Membership, MIN_SCRUB_LENGTH, WITHHELD } from "./vault.ts";
+import { enterVault, type Membership, MIN_SCRUB_LENGTH } from "./vault.ts";
 
 type Request = {
   mode: "ask" | "show";
@@ -73,6 +73,7 @@ const SHELL_WRAPPERS = new Set(["sudo", "command", "exec", "env", "time", "nice"
 const SUBSHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 const NO_TERMINAL = "Secret dialogs require an interactive Pi session.";
 const MAIN_SESSION_ENDED = "The main session has ended; nothing was stored.";
+const WITHHELD = "The stored secrets couldn't be hidden, so this output was withheld.";
 
 function validateName(name: string): string | undefined {
   if (!NAME.test(name)) return "Use a valid environment variable name.";
@@ -256,6 +257,7 @@ async function copy(value: string, signal?: AbortSignal): Promise<boolean> {
 
 // Reads a secrets command's output as [name, value] pairs. Errors never quote the output. A dotenv line without a value
 // is skipped by number, not name: read as dotenv, a bare base64 secret such as c2VjcmV0= becomes a name.
+// A value of only = signs is refused: with == padding, the secret would become a name with the value "=".
 function parseSecrets(
   output: string,
   format: Format,
@@ -534,7 +536,9 @@ function runShell(
       if (child.pid) {
         try {
           process.kill(-child.pid, "SIGKILL");
-        } catch {}
+        } catch {
+          // The group has already exited.
+        }
       }
       child.stdout.destroy();
       child.stderr.destroy();
@@ -564,7 +568,9 @@ function runShell(
       errChunks.push(take);
       errBytes += take.length;
     });
-    child.on("error", (error) => finish(1, startFailure(error)));
+    child.on("error", (error) => {
+      finish(1, startFailure(error));
+    });
     child.on("close", (code) => finish(code ?? 1));
   });
 }
@@ -610,18 +616,21 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_result", (event, ctx) => {
     try {
       const { vault } = session(ctx);
-      // Pi accepts a result without content, whatever its types say.
-      const original = event.content ?? [];
-      const content = original.map((item) => {
-        if (item.type !== "text") return item;
-        const text = vault.scrub(item.text);
-        return text === item.text ? item : { ...item, text };
-      });
+      // Pi accepts a result without content, whatever its types say. Other content that isn't an array throws here.
+      const content =
+        event.content === undefined
+          ? undefined
+          : event.content.map((item) => {
+              if (item.type !== "text") return item;
+              const text = vault.scrub(item.text);
+              return text === item.text ? item : { ...item, text };
+            });
       const details = vault.scrub(event.details);
-      const structuredContent = vault.scrub(event.structuredContent) as typeof event.structuredContent;
+      const structuredContent =
+        event.structuredContent === undefined ? undefined : vault.scrub(event.structuredContent);
 
       const changed =
-        content.some((item, index) => item !== original[index]) ||
+        content?.some((item, index) => item !== event.content[index]) ||
         details !== event.details ||
         structuredContent !== event.structuredContent;
       return changed ? { content, details, structuredContent } : undefined;
@@ -719,8 +728,11 @@ export default function (pi: ExtensionAPI) {
       const stored = captured && value ? vault.store(params.name, value) : undefined;
       if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
       let status = `${params.name} was shown privately`;
-      if (stored === "null-byte") status += " but not stored, because it contains a null byte";
-      else if (stored) status += ` and is available to run_with_secrets as $${params.name}`;
+      if (stored === "null-byte") {
+        status += " but not stored, because it contains a null byte";
+      } else if (stored) {
+        status += ` and is available to run_with_secrets as $${params.name}`;
+      }
       if (stored === "replaced") status += ", replacing its earlier value";
       status += ". Its value was not returned to the assistant.";
       if (answer.copied === false) status += " Clipboard copy failed.";
@@ -825,8 +837,13 @@ export default function (pi: ExtensionAPI) {
       const run = await runShell(params.command, cwd, vault.env(), timeout, signal);
       if (run.aborted) return textResult("Command aborted.", true);
       if (run.timedOut) return textResult("Command timed out; partial output was withheld.", true);
-      const output = vault.scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`).slice(0, MAX_OUTPUT_CHARS);
-      return textResult(output, run.exitCode !== 0);
+      let output: string;
+      try {
+        output = vault.scrub(`Exit code: ${run.exitCode}\n${run.stdout}\n${run.stderr}`);
+      } catch {
+        return textResult(WITHHELD, true);
+      }
+      return textResult(output.slice(0, MAX_OUTPUT_CHARS), run.exitCode !== 0);
     },
   });
 }

@@ -234,6 +234,7 @@ export class Agent {
     const final = { ...result };
     let changes: Partial<ToolResult> | undefined;
     try {
+      // The extension has one tool_result handler, and Pi's types check that it returns such changes.
       [changes] = this.emit({ type: "tool_result", ...result }) as Array<Partial<ToolResult> | undefined>;
     } catch {
       // Pi reports a handler's error to the user, then uses the result unchanged.

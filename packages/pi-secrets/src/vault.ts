@@ -1,12 +1,10 @@
+import type { JsonValue } from "@earendil-works/pi-ai";
 import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 
 /** The shortest value hidden from outputs; shorter ones would hide common words. */
 export const MIN_SCRUB_LENGTH = 4;
 // Lines of a multi-line value, such as a PEM key, stay hidden when an output reflows it.
 const MIN_LINE_SCRUB_LENGTH = 16;
-
-/** Replaces an output whose secrets couldn't be hidden. */
-export const WITHHELD = "The stored secrets couldn't be hidden, so this output was withheld.";
 
 /**
  * Outcome of storing a value. "replaced": its name had a different one. "null-byte": refused, because an environment
@@ -28,6 +26,7 @@ export interface Vault {
    * the value then.
    */
   scrub(text: string): string;
+  scrub(value: JsonValue): JsonValue;
   scrub(value: unknown): unknown;
   /** Whether dialogs can open: the vault is open and its main session runs in the terminal app (`ctx.mode` is "tui"). */
   readonly hasTerminal: boolean;
@@ -103,7 +102,7 @@ class SharedVault implements Vault {
   // to themselves: an output can be scrubbed twice, and a value matched inside one would be revealed.
   private readonly hidden = new Map<string, string>();
   // The keys of `hidden` that start with each run of MIN_SCRUB_LENGTH characters, longest first. Built on first use.
-  private hiddenByStart: Map<string, string[]> | undefined;
+  private hiddenByStart?: Map<string, string[]>;
   // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
   private readonly closing = new AbortController();
@@ -147,6 +146,7 @@ class SharedVault implements Vault {
   }
 
   scrub(text: string): string;
+  scrub(value: JsonValue): JsonValue;
   scrub(value: unknown): unknown;
   scrub(value: unknown): unknown {
     if (this.hidden.size === 0) return value;
@@ -154,7 +154,7 @@ class SharedVault implements Vault {
       return this.scrubValue(value);
     } catch {
       // The original error can quote a secret.
-      throw new Error(WITHHELD);
+      throw new Error("Scrubbing failed.");
     }
   }
 
@@ -240,11 +240,12 @@ class SharedVault implements Vault {
   }
 }
 
+/** Returns whether JSON.stringify replaces an object with the result of its toJSON method. */
 function hasToJson(value: object): boolean {
   return "toJSON" in value && typeof value.toJSON === "function";
 }
 
-/** Whether a value is an object like those JSON.parse makes, including one from another realm, such as a sandbox. */
+/** Returns whether an object is like those JSON.parse makes, including one from another realm, such as a sandbox. */
 function isPlainObject(value: object): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === null || Object.getPrototypeOf(prototype) === null;

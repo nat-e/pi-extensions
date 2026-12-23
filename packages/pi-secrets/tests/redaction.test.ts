@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Agent, type ToolResult } from "./harness.ts";
 
+const WITHHELD = "The stored secrets couldn't be hidden, so this output was withheld.";
+
 describe("redaction", () => {
   let agent: Agent;
   beforeEach(() => {
@@ -166,6 +168,23 @@ describe("redaction", () => {
     assert.deepEqual(agent.finalResult(result), result);
   });
 
+  it("adds no content to a result without any when it hides its details", async () => {
+    await agent.load("TOKEN", "token-value");
+    const result = { details: "token-value", isError: false } as unknown as ToolResult;
+
+    assert.deepEqual(agent.finalResult(result), { details: "[secret:TOKEN]", isError: false });
+  });
+
+  for (const content of [null, "token-value"]) {
+    it(`withholds a result whose content is ${JSON.stringify(content)}`, async () => {
+      await agent.load("TOKEN", "token-value");
+
+      const result = agent.finalResult({ content, details: {}, isError: false } as unknown as ToolResult);
+
+      assert.deepEqual(result, { content: [{ type: "text", text: WITHHELD }], details: {}, isError: true });
+    });
+  }
+
   it("withholds the whole result when redaction fails", async () => {
     await agent.load("TOKEN", "token-value");
     const structuredContent = {
@@ -181,11 +200,10 @@ describe("redaction", () => {
       isError: false,
     });
 
-    const message = "The stored secrets couldn't be hidden, so this output was withheld.";
     assert.deepEqual(result, {
-      content: [{ type: "text", text: message }],
+      content: [{ type: "text", text: WITHHELD }],
       details: {},
-      structuredContent: message,
+      structuredContent: WITHHELD,
       isError: true,
     });
   });

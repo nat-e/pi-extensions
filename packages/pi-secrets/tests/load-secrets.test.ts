@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { Agent, holds } from "./harness.ts";
+import { Agent, holds, Terminal } from "./harness.ts";
 
 describe("load_secrets", () => {
   let agent: Agent;
@@ -60,7 +60,10 @@ describe("load_secrets", () => {
 
   it("loads a dotenv file with empty entries", async () => {
     const lines = ["A=alpha-value", "B=", `C=""`, "export D='padded=='", "E=ends-with="];
-    const { text, isError } = await load({ command: `printf '%s\\n' ${lines.map(quote).join(" ")}`, format: "dotenv" });
+    const { text, isError } = await load({
+      command: `printf '%s\\n' ${lines.map((line) => quote(line)).join(" ")}`,
+      format: "dotenv",
+    });
 
     assert.equal(isError, undefined);
     assert.match(text, /^Loaded \$A, \$D, \$E for .* Skipped: line 2 \(empty\), line 3 \(empty\)\.$/);
@@ -87,6 +90,16 @@ describe("load_secrets", () => {
 
     assert.ok(text.startsWith(`Loaded ${names.map((name) => `$${name}`).join(", ")} for`), text);
     assert.doesNotMatch(text, /Skipped/);
+  });
+
+  it("escapes control characters in the errors it shows the user", async () => {
+    const terminal = new Terminal();
+    const main = Agent.main({ terminal });
+
+    await main.call("load_secrets", { command: "printf 'a\\033]0;title\\007b\\nc' >&2; exit 3", format: "json" });
+
+    assert.deepEqual(terminal.notifications, ["load_secrets: a\\x1b]0;title\\x07b\nc"]);
+    main.end();
   });
 });
 

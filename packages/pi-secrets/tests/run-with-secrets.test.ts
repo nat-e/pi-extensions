@@ -90,7 +90,10 @@ describe("run_with_secrets", () => {
       start = performance.now();
     });
     afterEach(async () => {
-      process.kill(Number(await readFile(join(folder, "left"), "utf8")));
+      const pid = Number(await readFile(join(folder, "left"), "utf8"));
+      // An empty file gives 0, which would kill the test's own group.
+      assert.ok(Number.isInteger(pid) && pid > 0, "the process wrote no ID");
+      process.kill(pid);
       await rm(join(folder, "left"));
     });
     const assertStopped = async () => {

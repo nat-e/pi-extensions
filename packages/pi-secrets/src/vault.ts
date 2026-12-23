@@ -22,9 +22,9 @@ export interface Vault {
   /** Every stored secret, as environment variables. */
   env(): Record<string, string>;
   /**
-   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside arrays and plain objects, keys
-   * included. Returns the same object when nothing changed. Throws an error that quotes nothing if it fails: withhold
-   * the value then.
+   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside an object, keys included. An
+   * object JSON.stringify converts, such as a class instance, becomes its JSON form if that held a value. Returns the
+   * same object when nothing changed. Throws an error that quotes nothing if it fails: withhold the value then.
    */
   scrub(text: string): string;
   scrub(value: unknown): unknown;
@@ -191,15 +191,27 @@ class SharedVault implements Vault {
 
   private scrubValue(value: unknown): unknown {
     if (typeof value === "string") return this.scrubText(value);
+    if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) return value;
+    if (hasToJson(value)) return this.scrubJsonForm(value);
     if (Array.isArray(value)) {
       const next = value.map((item) => this.scrubValue(item));
       return next.some((item, index) => !Object.is(item, value[index])) ? next : value;
     }
-    if (!isPlainObject(value)) return value;
+    if (!isPlainObject(value)) return this.scrubJsonForm(value);
     const entries = Object.entries(value);
     const next = entries.map(([key, item]) => [this.scrubText(key), this.scrubValue(item)] as const);
     const changed = next.some(([key, item], index) => key !== entries[index][0] || !Object.is(item, entries[index][1]));
     return changed ? Object.fromEntries(next) : value;
+  }
+
+  // Scrubs what Pi would save of an object that JSON.stringify converts, such as a URL or a class instance.
+  private scrubJsonForm(value: object): unknown {
+    const json = JSON.stringify(value);
+    // Pi saves nothing of an object whose toJSON returns undefined.
+    if (json === undefined) return value;
+    const form: unknown = JSON.parse(json);
+    const next = this.scrubValue(form);
+    return Object.is(next, form) ? value : next;
   }
 
   // One pass, longest value first, so a value never matches inside another's placeholder. Not a RegExp: V8 refuses
@@ -224,9 +236,12 @@ class SharedVault implements Vault {
   }
 }
 
+function hasToJson(value: object): boolean {
+  return "toJSON" in value && typeof value.toJSON === "function";
+}
+
 /** Whether a value is an object like those JSON.parse makes, including one from another realm, such as a sandbox. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object") return false;
+function isPlainObject(value: object): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === null || Object.getPrototypeOf(prototype) === null;
 }

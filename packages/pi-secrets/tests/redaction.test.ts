@@ -71,25 +71,77 @@ describe("redaction", () => {
     });
   });
 
+  // Pi saves the details as JSON, which can turn any object into text.
+  describe("hides values in the saved form of", () => {
+    class Diff {
+      readonly diff = "+ token-value";
+    }
+    for (const { name, details, saved } of [
+      { name: "a class instance", details: new Diff(), saved: { diff: "+ [secret:TOKEN]" } },
+      { name: "a nested instance", details: { edits: [new Diff()] }, saved: { edits: [{ diff: "+ [secret:TOKEN]" }] } },
+      {
+        name: "a URL",
+        details: new URL("https://user:token-value@example.com/"),
+        saved: "https://user:[secret:TOKEN]@example.com/",
+      },
+      {
+        name: "an error with fields",
+        details: Object.assign(new Error("failed"), { stdout: "token-value", code: 1 }),
+        saved: { stdout: "[secret:TOKEN]", code: 1 },
+      },
+      { name: "a String object", details: Object("token-value"), saved: "[secret:TOKEN]" },
+      {
+        name: "a plain object with toJSON",
+        details: { toJSON: () => ({ text: "token-value" }) },
+        saved: { text: "[secret:TOKEN]" },
+      },
+    ]) {
+      it(name, async () => {
+        await agent.load("TOKEN", "token-value");
+
+        const result = agent.finalResult({ content: [], details, isError: false });
+
+        assert.deepEqual(JSON.parse(JSON.stringify(result.details)), saved);
+      });
+    }
+  });
+
+  it("withholds details that can't be saved as JSON", async () => {
+    await agent.load("TOKEN", "token-value");
+    class Node {
+      readonly text = "token-value";
+      readonly self = this;
+    }
+
+    const result = agent.finalResult({ content: [], details: new Node(), isError: false });
+
+    assert.deepEqual(result.details, {});
+    assert.equal(result.isError, true);
+  });
+
   it("leaves other details alone", async () => {
     await agent.load("TOKEN", "token-value");
     const date = new Date();
     const files = new Map([["a", 1]]);
+    const bytes = Buffer.from("token-value");
+    const unsaved = { toJSON: () => undefined };
     const unchanged = { lines: ["b"] };
 
     const text = agent.finalResult({ content: [], details: "token-value", isError: false });
     const mixed = agent.finalResult({
       content: [],
-      details: { diff: "token-value", date, files, unchanged },
+      details: { diff: "token-value", date, files, bytes, unsaved, unchanged },
       isError: false,
     });
-    const clean = { date, files, unchanged, ratio: Number.NaN };
+    const clean = { date, files, bytes, unsaved, unchanged, ratio: Number.NaN };
 
     assert.equal(text.details, "[secret:TOKEN]");
     const details = mixed.details as Record<string, unknown>;
     assert.equal(details.diff, "[secret:TOKEN]");
     assert.equal(details.date, date);
     assert.equal(details.files, files);
+    assert.equal(details.bytes, bytes);
+    assert.equal(details.unsaved, unsaved);
     assert.equal(details.unchanged, unchanged);
     assert.equal(agent.finalResult({ content: [], details: clean, isError: false }).details, clean);
   });

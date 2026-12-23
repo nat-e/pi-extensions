@@ -100,8 +100,10 @@ class SharedVault implements Vault {
   private readonly values = new Map<string, string>();
   // Maps every text to hide to its placeholder. A value stays here even after its name gets a new one.
   private readonly hidden = new Map<string, string>();
-  // The texts to hide and their placeholders, by their first MIN_SCRUB_LENGTH characters, longest first. Built on first
-  // use. Has placeholders because an output can be scrubbed twice, and a value matched inside one would be revealed.
+  // Every placeholder an output can have. An output can be scrubbed twice, and a value matched inside a placeholder
+  // would be revealed.
+  private readonly placeholders = new Set<string>();
+  // The texts to hide and the placeholders, by their first MIN_SCRUB_LENGTH characters, longest first. Built on first use.
   private matchesByStart?: Map<string, string[]>;
   // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
@@ -130,7 +132,9 @@ class SharedVault implements Vault {
       : [];
     const placeholder = `[secret:${name}]`;
     for (const part of [value, ...lines]) {
-      if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, placeholder);
+      if (part.length < MIN_SCRUB_LENGTH) continue;
+      this.hidden.set(part, placeholder);
+      this.placeholders.add(placeholder);
     }
     this.matchesByStart = undefined;
     return previous === undefined || previous === value ? "stored" : "replaced";
@@ -222,7 +226,7 @@ class SharedVault implements Vault {
   // One pass, longest text first, so a value never matches inside a placeholder. Not a RegExp: V8 refuses one built from
   // a large value, and its error quotes them all.
   private scrubText(text: string): string {
-    this.matchesByStart ??= groupByStart(new Set([...this.hidden.keys(), ...this.hidden.values()]));
+    this.matchesByStart ??= groupByStart(new Set([...this.hidden.keys(), ...this.placeholders]));
     const pieces: string[] = [];
     let copied = 0;
     let position = 0;

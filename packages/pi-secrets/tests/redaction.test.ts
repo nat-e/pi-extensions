@@ -49,6 +49,15 @@ describe("redaction", () => {
     );
   });
 
+  it("keeps a placeholder after another secret gets the same value", async () => {
+    await agent.load("FIRST", "same-value");
+    await agent.load("WORD", "secret");
+    const output = agent.seen("same-value");
+    await agent.load("SECOND", "same-value");
+
+    assert.equal(agent.seen(output), "[secret:FIRST]");
+  });
+
   it("hides a value that looks like another's placeholder", async () => {
     await agent.load("ODD", "[secret:TOKEN]");
     await agent.load("TOKEN", "token-value");

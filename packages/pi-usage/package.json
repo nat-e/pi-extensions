@@ -5,12 +5,23 @@
   "type": "module",
   "license": "MIT",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "usage",
+    "quota",
+    "limits",
+    "claude",
+    "chatgpt",
+    "antigravity"
   ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nat-e/pi-extensions.git",
     "directory": "packages/pi-usage"
+  },
+  "bugs": {
+    "url": "https://github.com/nat-e/pi-extensions/issues"
   },
   "homepage": "https://github.com/nat-e/pi-extensions/tree/main/packages/pi-usage#readme",
   "files": [
@@ -21,7 +32,9 @@
   "pi": {
     "extensions": [
       "./src/index.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-usage/docs/preview.png",
+    "video": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-usage/docs/demo.mp4"
   },
   "publishConfig": {
     "access": "public"

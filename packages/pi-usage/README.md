@@ -1,23 +1,14 @@
 # @nat-e/pi-usage
 
-A `/usage` command for [Pi](https://pi.dev) that shows how much of your subscription limits you've used.
+[![npm version](https://img.shields.io/npm/v/@nat-e/pi-usage)](https://www.npmjs.com/package/@nat-e/pi-usage)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/nat-e/pi-extensions/blob/main/LICENSE)
+[![CI](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml)
 
-```text
-╭─ Usage ──────────────────────────────────────────────────────────────╮
-│                                                                      │
-│  Claude                                                              │
-│  Session  ██████████░░░░░░░░░░   48% used   in 2h 14m · 15:34        │
-│  Week     ████░░░░░░░░░░░░░░░░   21% used   in 4d · Thu 09:00        │
-│                                                                      │
-│  ChatGPT                                                             │
-│  Session  ██████████████████░░   91% used   in 38m · 13:58           │
-│  Week     ███████░░░░░░░░░░░░░   35% used   in 6d · Sat 11:20        │
-│                                                                      │
-│  Google                                                              │
-│  Login expired: run /login google                                    │
-│                                                                      │
-╰────────────────────────────────────────────────────────── Esc close ─╯
-```
+A `/usage` command for [Pi](https://pi.dev) that shows your Claude, ChatGPT and Google (Antigravity) subscription limits on one screen—no configuration and no background requests.
+
+**Account risk:** `/usage` reads undocumented endpoints and identifies itself as Claude Code and the Antigravity CLI, which Anthropic and Google prohibit. See [Warnings](#warnings) before installing.
+
+![Demo of @nat-e/pi-usage: running /usage opens an overlay with session and weekly usage bars and reset countdowns for Claude, ChatGPT and Google](https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-usage/docs/demo.gif)
 
 ## Install
 
@@ -25,9 +16,19 @@ A `/usage` command for [Pi](https://pi.dev) that shows how much of your subscrip
 pi install npm:@nat-e/pi-usage
 ```
 
-## What it shows
+Try it for one session without installing:
 
-For each subscription you're signed in to, `/usage` shows the share of its five-hour session limit and its weekly limit you've used, and when each resets. Esc, `q` or Ctrl+C closes it.
+```bash
+pi -e npm:@nat-e/pi-usage
+```
+
+Requires Pi 1.5 or newer. Other usage extensions may also define `/usage`; if you have another one installed, only one can own the command.
+
+## Try it
+
+Run `/usage` in Pi's interactive mode. Each subscription you're signed in to loads on its own, showing its five-hour session limit, weekly limit and reset time. Press `Esc`, `q` or `Ctrl+C` to close.
+
+## What it shows
 
 | Service | Sign in with | Limits shown |
 |---|---|---|
@@ -37,7 +38,7 @@ For each subscription you're signed in to, `/usage` shows the share of its five-
 
 `/usage` finds these logins by the server a provider's models call, not by the provider's name. A second account, or a provider added by another package, shows up too, titled with its provider name, such as `Claude · anthropic-2`. API-key logins have no subscription limits and aren't listed.
 
-Each section loads on its own. If a login has expired, its section says which `/login` command renews it. `/usage` reads fresh numbers each time it opens and needs Pi's interactive mode.
+If a login has expired, its section tells you which `/login` command renews it. `/usage` fetches fresh numbers only when you open it and adds nothing to the model's context.
 
 ## Warnings
 

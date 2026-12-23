@@ -231,7 +231,8 @@ async function copy(value: string, signal?: AbortSignal): Promise<boolean> {
   return false;
 }
 
-// Reads a secrets command's output as [name, value] pairs. Errors never quote the output.
+// Reads a secrets command's output as [name, value] pairs. Errors never quote the output. A dotenv line without a value
+// is skipped by number, not name: read as dotenv, a bare base64 secret such as c2VjcmV0= becomes a name.
 function parseSecrets(
   output: string,
   format: Format,
@@ -271,14 +272,15 @@ function parseSecrets(
     const text = line.trim();
     if (!text || text.startsWith("#")) continue;
     const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(text);
-    if (!match) return { error: `Line ${index + 1} is not KEY=VALUE.` };
+    if (!match || /^=[=\s]*$/.test(match[2])) return { error: `Line ${index + 1} is not KEY=VALUE.` };
     let value = match[2];
     const quote = value[0];
     if ((quote === '"' || quote === "'") && value.length > 1 && value.endsWith(quote)) {
       value = value.slice(1, -1);
       if (quote === '"') value = value.replace(/\\n/g, "\n");
     }
-    entries.push([named(match[1]), value]);
+    if (value) entries.push([named(match[1]), value]);
+    else skipped.push(`line ${index + 1} (empty)`);
   }
   return { entries, skipped };
 }

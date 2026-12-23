@@ -1,7 +1,7 @@
 {
   "name": "@nat-e/pi-secrets",
   "version": "0.2.0",
-  "description": "Tools and a skill for Pi agents to ask for, load, use and show secrets while keeping their values out of the conversation",
+  "description": "Pi tools and skill to ask for, load, use and show secrets without pasting them in chat. Works with any CLI vault (1Password, Bitwarden, Vault, AWS, sops, .env) or masked input.",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -11,8 +11,12 @@
     "secrets",
     "credentials",
     "vault",
+    "1password",
+    "bitwarden",
     "sops",
     "age",
+    "dotenv",
+    "env",
     "redaction"
   ],
   "repository": {

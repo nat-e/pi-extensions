@@ -5,12 +5,23 @@
   "type": "module",
   "license": "MIT",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "secrets",
+    "credentials",
+    "sops",
+    "age",
+    "chezmoi",
+    "redaction"
   ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nat-e/pi-extensions.git",
     "directory": "packages/pi-secrets"
+  },
+  "bugs": {
+    "url": "https://github.com/nat-e/pi-extensions/issues"
   },
   "homepage": "https://github.com/nat-e/pi-extensions/tree/main/packages/pi-secrets#readme",
   "files": [
@@ -25,7 +36,9 @@
     ],
     "skills": [
       "./skills"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/preview.png",
+    "video": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/demo.mp4"
   },
   "publishConfig": {
     "access": "public"

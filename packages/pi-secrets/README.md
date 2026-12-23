@@ -1,14 +1,40 @@
 # @nat-e/pi-secrets
 
-Lets [Pi](https://pi.dev) use passwords, API keys and tokens while keeping their values out of the conversation.
+[![npm version](https://img.shields.io/npm/v/@nat-e/pi-secrets)](https://www.npmjs.com/package/@nat-e/pi-secrets)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/nat-e/pi-extensions/blob/main/LICENSE)
+[![CI](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml)
 
-**It prevents accidents, not attacks.** It stops an assistant from asking for a secret in the chat or printing one by mistake. It doesn't protect your secrets from an assistant that has been hijacked, for example by instructions hidden in a web page: see [Limits](#limits).
+Your coding agent needs a password or API key, but anything you paste in chat goes to the model provider and lands in Pi's session file. `@nat-e/pi-secrets` keeps those values out of the conversation while [Pi](https://pi.dev) runs commands with them as `$NAME` environment variables.
+
+It works with your existing `sops`, `age` or `chezmoi` files—no new vault to manage—and shares loaded secrets with subagents in the same Pi process.
+
+**It prevents accidents, not attacks.** It stops an assistant from asking for a secret in chat or printing one by mistake. It doesn't protect your secrets from a hijacked assistant, for example through prompt injection: see [Limits](#limits).
+
+![Demo of @nat-e/pi-secrets: asking for STAGING_API_KEY in a masked dialog, running deploy.sh with it, and redacting the printed secret in the output](https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/demo.gif)
 
 ## Install
 
 ```bash
 pi install npm:@nat-e/pi-secrets
 ```
+
+Try it for one session without installing:
+
+```bash
+pi -e npm:@nat-e/pi-secrets
+```
+
+Requires Pi 1.2 or newer.
+
+## Try it
+
+After installing, ask Pi in plain language:
+
+```text
+Deploy the app with the database password from secrets.yaml.
+```
+
+Pi loads `DB_PASSWORD` with `load_secrets` and runs your deploy command with `run_with_secrets`. If the command prints the password by mistake, Pi replaces it with `[secret:DB_PASSWORD]`. When a secret isn't in a file, Pi opens a masked dialog instead of asking you to paste it in chat.
 
 ## Tools
 

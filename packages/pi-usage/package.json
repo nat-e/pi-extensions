@@ -1,6 +1,6 @@
 {
   "name": "@nat-e/pi-usage",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A /usage command for Pi that shows how much of your Claude, ChatGPT and Google subscription limits you have used",
   "type": "module",
   "license": "MIT",

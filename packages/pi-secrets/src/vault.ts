@@ -98,11 +98,11 @@ export function enterVault(ctx: ExtensionContext): Membership {
 
 class SharedVault implements Vault {
   private readonly values = new Map<string, string>();
-  // Maps every text to hide to its placeholder. A value stays here even after its name gets a new one. Placeholders map
-  // to themselves: an output can be scrubbed twice, and a value matched inside one would be revealed.
+  // Maps every text to hide to its placeholder. A value stays here even after its name gets a new one.
   private readonly hidden = new Map<string, string>();
-  // The keys of `hidden` that start with each run of MIN_SCRUB_LENGTH characters, longest first. Built on first use.
-  private hiddenByStart?: Map<string, string[]>;
+  // The texts to hide and their placeholders, by their first MIN_SCRUB_LENGTH characters, longest first. Built on first
+  // use. Has placeholders because an output can be scrubbed twice, and a value matched inside one would be revealed.
+  private matchesByStart?: Map<string, string[]>;
   // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
   private readonly closing = new AbortController();
@@ -132,8 +132,7 @@ class SharedVault implements Vault {
     for (const part of [value, ...lines]) {
       if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, placeholder);
     }
-    this.hidden.set(placeholder, placeholder);
-    this.hiddenByStart = undefined;
+    this.matchesByStart = undefined;
     return previous === undefined || previous === value ? "stored" : "replaced";
   }
 
@@ -195,7 +194,9 @@ class SharedVault implements Vault {
 
   private scrubValue(value: unknown): unknown {
     if (typeof value === "string") return this.scrubText(value);
-    if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) return value;
+    if (typeof value !== "object" || value === null) return value;
+    // JSON writes binary data as numbers, never as text.
+    if (ArrayBuffer.isView(value)) return value;
     if (hasToJson(value)) return this.scrubJsonForm(value);
     if (Array.isArray(value)) {
       const next = value.map((item) => this.scrubValue(item));
@@ -221,20 +222,23 @@ class SharedVault implements Vault {
   // One pass, longest text first, so a value never matches inside a placeholder. Not a RegExp: V8 refuses one built from
   // a large value, and its error quotes them all.
   private scrubText(text: string): string {
-    this.hiddenByStart ??= groupByStart(this.hidden.keys());
+    this.matchesByStart ??= groupByStart(new Set([...this.hidden.keys(), ...this.hidden.values()]));
     const pieces: string[] = [];
     let copied = 0;
     let position = 0;
     while (position + MIN_SCRUB_LENGTH <= text.length) {
-      const candidates = this.hiddenByStart.get(text.slice(position, position + MIN_SCRUB_LENGTH));
-      const match = candidates?.find((key) => text.startsWith(key, position));
+      const candidates = this.matchesByStart.get(text.slice(position, position + MIN_SCRUB_LENGTH));
+      const match = candidates?.find((candidate) => text.startsWith(candidate, position));
       if (match === undefined) {
         position++;
         continue;
       }
-      pieces.push(text.slice(copied, position), this.hidden.get(match) ?? "");
+      const placeholder = this.hidden.get(match);
+      if (placeholder !== undefined) {
+        pieces.push(text.slice(copied, position), placeholder);
+        copied = position + match.length;
+      }
       position += match.length;
-      copied = position;
     }
     return copied === 0 ? text : pieces.join("") + text.slice(copied);
   }

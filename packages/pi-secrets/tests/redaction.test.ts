@@ -49,6 +49,13 @@ describe("redaction", () => {
     );
   });
 
+  it("hides a value that looks like another's placeholder", async () => {
+    await agent.load("ODD", "[secret:TOKEN]");
+    await agent.load("TOKEN", "token-value");
+
+    assert.equal(agent.seen("[secret:TOKEN]"), "[secret:ODD]");
+  });
+
   it("hides thousands of values in a large output", async () => {
     const count = 5_000;
     const command = `i=0; while [ $i -lt ${count} ]; do echo "KEY_$i=shared-prefix-$i-end"; i=$((i+1)); done`;
@@ -131,6 +138,16 @@ describe("redaction", () => {
 
     assert.deepEqual(result.details, {});
     assert.equal(result.isError, true);
+  });
+
+  it("leaves every result alone when the only secret is too short to hide", async () => {
+    await agent.load("PIN", "123");
+    class Node {
+      readonly self = this;
+    }
+    const result = { content: [], details: new Node(), isError: false };
+
+    assert.deepEqual(agent.finalResult(result), result);
   });
 
   it("leaves other details alone", async () => {

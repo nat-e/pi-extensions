@@ -24,7 +24,8 @@ export interface Vault {
   /**
    * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside an object, keys included. An
    * object JSON.stringify converts, such as a class instance, becomes its JSON form if that held a value. Returns the
-   * same object when nothing changed. Throws an error that quotes nothing if it fails: withhold the value then.
+   * same object when nothing changed, as when scrubbing twice. Throws an error that quotes nothing if it fails: withhold
+   * the value then.
    */
   scrub(text: string): string;
   scrub(value: unknown): unknown;
@@ -98,9 +99,10 @@ export function enterVault(ctx: ExtensionContext): Membership {
 
 class SharedVault implements Vault {
   private readonly values = new Map<string, string>();
-  // Every value stored stays hidden, even after its name gets a new value.
+  // Maps every text to hide to its placeholder. A value stays here even after its name gets a new one. Placeholders map
+  // to themselves: an output can be scrubbed twice, and a value matched inside one would be revealed.
   private readonly hidden = new Map<string, string>();
-  // The hidden values that start with each run of MIN_SCRUB_LENGTH characters, longest first. Built on first use.
+  // The keys of `hidden` that start with each run of MIN_SCRUB_LENGTH characters, longest first. Built on first use.
   private hiddenByStart: Map<string, string[]> | undefined;
   // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
@@ -127,9 +129,11 @@ class SharedVault implements Vault {
           .map((line) => line.trim())
           .filter((line) => line.length >= MIN_LINE_SCRUB_LENGTH)
       : [];
+    const placeholder = `[secret:${name}]`;
     for (const part of [value, ...lines]) {
-      if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, name);
+      if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, placeholder);
     }
+    this.hidden.set(placeholder, placeholder);
     this.hiddenByStart = undefined;
     return previous === undefined || previous === value ? "stored" : "replaced";
   }
@@ -214,8 +218,8 @@ class SharedVault implements Vault {
     return Object.is(next, form) ? value : next;
   }
 
-  // One pass, longest value first, so a value never matches inside another's placeholder. Not a RegExp: V8 refuses
-  // one built from a large value, and its error quotes them all.
+  // One pass, longest text first, so a value never matches inside a placeholder. Not a RegExp: V8 refuses one built from
+  // a large value, and its error quotes them all.
   private scrubText(text: string): string {
     this.hiddenByStart ??= groupByStart(this.hidden.keys());
     const pieces: string[] = [];
@@ -223,12 +227,12 @@ class SharedVault implements Vault {
     let position = 0;
     while (position + MIN_SCRUB_LENGTH <= text.length) {
       const candidates = this.hiddenByStart.get(text.slice(position, position + MIN_SCRUB_LENGTH));
-      const match = candidates?.find((value) => text.startsWith(value, position));
+      const match = candidates?.find((key) => text.startsWith(key, position));
       if (match === undefined) {
         position++;
         continue;
       }
-      pieces.push(text.slice(copied, position), `[secret:${this.hidden.get(match)}]`);
+      pieces.push(text.slice(copied, position), this.hidden.get(match) ?? "");
       position += match.length;
       copied = position;
     }

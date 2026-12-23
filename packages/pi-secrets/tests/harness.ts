@@ -217,9 +217,9 @@ export class Agent {
     return this.call("load_secrets", { command: `printf %s '${value}'`, format: "raw", name });
   }
 
-  /** Runs a command with run_with_secrets and returns its output, after the exit code line. */
+  /** Runs a command with run_with_secrets and returns the output the agent sees, after the exit code line. */
   async run(command: string): Promise<string> {
-    const result = await this.call("run_with_secrets", { command });
+    const result = this.finalResult(await this.call("run_with_secrets", { command }));
     return result.content[0].text.replace(/^Exit code: \d+\n/, "").trim();
   }
 

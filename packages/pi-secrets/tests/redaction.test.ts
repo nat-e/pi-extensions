@@ -35,6 +35,18 @@ describe("redaction", () => {
     assert.equal(agent.seen("token-value secret"), "[secret:TOKEN] [secret:WORD]");
   });
 
+  // run_with_secrets hides values in its output, then the tool_result handler sees that output again.
+  it("keeps the placeholders of an output it already redacted", async () => {
+    await agent.load("DB_ENGINE", "POSTGRES");
+    await agent.load("WORD", "secret");
+    await agent.load("POSTGRES_PASSWORD", "dummy-db-pass-1234");
+
+    assert.equal(
+      await agent.run('echo "$POSTGRES_PASSWORD $WORD $DB_ENGINE"'),
+      "[secret:POSTGRES_PASSWORD] [secret:WORD] [secret:DB_ENGINE]",
+    );
+  });
+
   it("hides thousands of values in a large output", async () => {
     const count = 5_000;
     const command = `i=0; while [ $i -lt ${count} ]; do echo "KEY_$i=shared-prefix-$i-end"; i=$((i+1)); done`;

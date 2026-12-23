@@ -9,12 +9,15 @@ const MIN_LINE_SCRUB_LENGTH = 16;
 /** Replaces an output whose secrets couldn't be hidden. */
 export const WITHHELD = "The stored secrets couldn't be hidden, so this output was withheld.";
 
-/** Outcome of storing a value: "replaced" if its name had a different one, "closed" if the main session has ended. */
-export type StoreResult = "stored" | "replaced" | "closed";
+/**
+ * Outcome of storing a value. "replaced": its name had a different one. "null-byte": refused, because an environment
+ * variable can't hold it. "closed": refused, because the main session has ended.
+ */
+export type StoreResult = "stored" | "replaced" | "null-byte" | "closed";
 
 /** Secrets shared by a main session and its subagents in the same process. */
 export interface Vault {
-  /** Stores a value under a name and hides it from outputs. Does nothing once closed. */
+  /** Stores a value under a name and hides it from outputs. Changes nothing when it refuses the value. */
   store(name: string, value: string): StoreResult;
   get(name: string): string | undefined;
   /** Every stored secret, as environment variables. */
@@ -52,7 +55,7 @@ export interface Membership {
 // Pi evaluates the extension once per session, so module variables aren't shared: the open vaults live on
 // globalThis, under the ID of every session in them. Change the key's version when the Vault interface changes:
 // a subagent may load another version of this package.
-const REGISTRY_KEY = Symbol.for("@nat-e/pi-secrets/vaults/v1");
+const REGISTRY_KEY = Symbol.for("@nat-e/pi-secrets/vaults/v2");
 const registry = sharedRegistry();
 
 function sharedRegistry(): Map<string, Vault> {
@@ -115,6 +118,7 @@ class SharedVault implements Vault {
 
   store(name: string, value: string): StoreResult {
     if (!this.owner) return "closed";
+    if (value.includes("\0")) return "null-byte";
     const previous = this.values.get(name);
     this.values.set(name, value);
     const lines = value.includes("\n")

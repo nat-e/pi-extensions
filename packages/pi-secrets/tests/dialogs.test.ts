@@ -182,6 +182,20 @@ describe("secret dialogs", () => {
     assert.match((await shown).content[0].text, /as \$TOKEN, replacing its earlier value\./);
     assert.doesNotMatch((await asked).content[0].text, /replacing/);
   });
+
+  it("shows a value with a null byte, but doesn't store it", async () => {
+    const command = "printf 'topsecret\\0value123'";
+    const shown = main.call("show_secret", { name: "BIN", reason: "to read it", command });
+    const dialog = await terminal.opened(1);
+    assert.match(dialog.text(), /topsecret\\x00value123/);
+    dialog.submit();
+
+    assert.equal(
+      (await shown).content[0].text,
+      "BIN was shown privately but not stored, because it contains a null byte. Its value was not returned to the assistant.",
+    );
+    assert.equal(await main.run('echo "[$BIN]"'), "[]");
+  });
 });
 
 describe("secret dialogs without a terminal", () => {

@@ -1,6 +1,7 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
 import { access, constants, stat } from "node:fs/promises";
 import { basename } from "node:path";
+import type { Readable } from "node:stream";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ExtensionAPI,
@@ -445,6 +446,20 @@ async function folderProblem(folder: string): Promise<string | undefined> {
   }
 }
 
+const NOT_RUN: ShellResult = {
+  exitCode: 1,
+  stdout: "",
+  stderr: "",
+  timedOut: false,
+  aborted: false,
+  truncated: false,
+};
+
+/** Describes why a command couldn't start. Leaves out the error's message, which can quote the environment. */
+function startFailure(error: NodeJS.ErrnoException): string {
+  return `The command couldn't start (${error.code ?? "unknown error"}).`;
+}
+
 function runShell(
   command: string,
   cwd: string,
@@ -454,12 +469,18 @@ function runShell(
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
-      resolve({ exitCode: 1, stdout: "", stderr: "", timedOut: false, aborted: true, truncated: false });
+      resolve({ ...NOT_RUN, aborted: true });
       return;
     }
     const { shell, args } = getShellConfig();
     const env = { ...process.env, ...secrets };
-    const child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      resolve({ ...NOT_RUN, stderr: startFailure(error as Error) });
+      return;
+    }
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
     let outBytes = 0;
@@ -499,20 +520,20 @@ function runShell(
     }, timeoutSeconds * 1000);
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    child.stdout?.on("data", (chunk: Buffer) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       if (outBytes + chunk.length > MAX_CAPTURE_BYTES) truncated = true;
       if (outBytes >= MAX_CAPTURE_BYTES) return;
       const take = chunk.subarray(0, MAX_CAPTURE_BYTES - outBytes);
       outChunks.push(take);
       outBytes += take.length;
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
+    child.stderr.on("data", (chunk: Buffer) => {
       if (errBytes >= MAX_CAPTURE_BYTES) return;
       const take = chunk.subarray(0, MAX_CAPTURE_BYTES - errBytes);
       errChunks.push(take);
       errBytes += take.length;
     });
-    child.on("error", (err) => finish(1, err.message));
+    child.on("error", (error) => finish(1, startFailure(error)));
     child.on("close", (code) => finish(code ?? 1));
   });
 }
@@ -659,9 +680,13 @@ export default function (pi: ExtensionAPI) {
 
       const answer = await show({ mode: "show", name: params.name, reason: params.reason, value });
       if (!answer || answer.cancelled) return textResult("Cancelled. No secret stored.");
-      const result = captured && value ? vault.store(params.name, value) : undefined;
-      if (result === "closed") return textResult(MAIN_SESSION_ENDED, true);
-      let status = `${params.name} was shown privately${captured ? ` and is available to run_with_secrets as $${params.name}` : ""}${result === "replaced" ? ", replacing its earlier value" : ""}. Its value was not returned to the assistant.`;
+      const stored = captured && value ? vault.store(params.name, value) : undefined;
+      if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
+      let status = `${params.name} was shown privately`;
+      if (stored === "null-byte") status += " but not stored, because it contains a null byte";
+      else if (stored) status += ` and is available to run_with_secrets as $${params.name}`;
+      if (stored === "replaced") status += ", replacing its earlier value";
+      status += ". Its value was not returned to the assistant.";
       if (answer.copied === false) status += " Clipboard copy failed.";
       return textResult(status);
     },
@@ -715,6 +740,10 @@ export default function (pi: ExtensionAPI) {
         else {
           const stored = vault.store(name, value);
           if (stored === "closed") return textResult(MAIN_SESSION_ENDED, true);
+          if (stored === "null-byte") {
+            skipped.push(`${name} (contains a null byte)`);
+            continue;
+          }
           if (stored === "replaced") replaced.push(name);
           loaded.push(name);
           if (value.length < MIN_SCRUB_LENGTH) short.push(name);

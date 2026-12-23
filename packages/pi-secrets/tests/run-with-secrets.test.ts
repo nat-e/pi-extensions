@@ -68,4 +68,11 @@ describe("run_with_secrets", () => {
       await chmod(locked, 0o700);
     }
   });
+
+  it("reports a command that can't start, without the reason's details", async () => {
+    const result = await execute({ command: "echo command-text\0" });
+
+    assert.equal(result.content[0].text.trim(), "Exit code: 1\n\nThe command couldn't start (ERR_INVALID_ARG_VALUE).");
+    assert.equal(result.isError, true);
+  });
 });

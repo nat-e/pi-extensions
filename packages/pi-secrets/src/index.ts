@@ -745,10 +745,10 @@ export default function (pi: ExtensionAPI) {
     name: "load_secrets",
     label: "Load Secrets",
     description:
-      "Run a command that prints secrets, such as `sops decrypt --output-type json secrets.yaml`, and store them for run_with_secrets without returning them; only their names come back. The main session and its subagents share them. Formats: json (nested keys join with _ in upper case, db.password gives DB_PASSWORD; text values only), dotenv (KEY=VALUE lines), raw (the whole output as one secret named `name`).",
-    promptSnippet: "Decrypt secrets into the shared store without seeing them; returns only their names",
+      "Run a command that prints secrets (from any CLI secret store, password manager, encrypted file, or .env file) and store them for run_with_secrets without returning them; only their names come back. The main session and its subagents share them. Formats: json (nested keys join with _ in upper case, db.password gives DB_PASSWORD; text values only), dotenv (KEY=VALUE lines), raw (the whole output as one secret named `name`).",
+    promptSnippet: "Load secrets from a command into the shared store without seeing them; returns only their names",
     promptGuidelines: [
-      "Use load_secrets to decrypt secrets (sops, age, chezmoi decrypt), then run_with_secrets with their $NAMEs. Load only the keys needed, for example with `sops decrypt --extract` or jq.",
+      "Use load_secrets to read secrets from any CLI secret store, password manager, encrypted file, or .env file, then run_with_secrets with their $NAMEs. Load only the keys needed.",
     ],
     parameters: Type.Object({
       command: Type.String({ description: "Shell command that prints the secrets" }),

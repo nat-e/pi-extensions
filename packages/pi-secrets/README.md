@@ -4,11 +4,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/nat-e/pi-extensions/blob/main/LICENSE)
 [![CI](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml)
 
-Tools for [Pi](https://pi.dev) agents to ask for, load, use and show secrets while keeping their values out of the conversation, plus a skill that teaches agents when and how to use them.
+Tools for [Pi](https://pi.dev) agents to ask for, load, use and show passwords, API keys and tokens without pasting them in chat, plus a skill that teaches agents when and how to use them.
+
+**Zero setup, bring your own vault.** There is no separate encrypted store to manage. Secrets live only in memory for the current session (shared with subagents), and `load_secrets` reads from any CLI secret store, password manager, encrypted file or `.env` file.
 
 - **`ask_secret`** — Opens a masked popup to enter or paste a secret into the in-memory vault.
-- **`load_secrets`** — Runs a command from any CLI secret store (1Password, Bitwarden, HashiCorp Vault, AWS Secrets Manager, `sops`, `age`, `pass`, `curl`, `.env` files) and stores the values in memory, returning only their names.
-- **`run_with_secrets`** — Runs a shell command with the stored secrets injected as `$NAME` environment variables, redacting their exact values from the output sent back to the model.
+- **`load_secrets`** — Runs a command from any CLI secret store and loads its `json`, `dotenv` or `raw` output into memory, returning only the variable names.
+- **`run_with_secrets`** — Runs a shell command with the stored secrets injected as `$NAME` environment variables, redacting their exact values from the output sent back to the model and saved in Pi's session file.
 - **`show_secret`** — Opens a private popup to display a secret from the vault (or a command's output) and copies it to the clipboard.
 
 **It prevents accidents, not attacks.** It stops an assistant from asking for a secret in chat or printing one by mistake. It doesn't protect your secrets from a hijacked assistant, for example through prompt injection: see [Limits](#limits).
@@ -38,6 +40,20 @@ Fetch the staging webhook secret, verify it with ./verify-webhook.sh, and show i
 ```
 
 Pi opens a masked popup for the API key (`ask_secret`), loads the webhook secret from the API (`load_secrets`), runs your script with `$WEBHOOK_SECRET` while redacting any accidental print (`run_with_secrets`), and shows the secret privately with clipboard copy (`show_secret`).
+
+## Works with any vault
+
+`load_secrets` has no vault-specific plugins: it runs any command and parses stdout as `json`, `dotenv` or `raw`. Ask Pi to load a secret from whatever you already use:
+
+| Source | Example command | Format |
+|---|---|---|
+| 1Password | `op read "op://Prod/DB/password"` | `raw` |
+| Bitwarden | `bw get password stripe-api-key` | `raw` |
+| HashiCorp Vault | `vault kv get -format=json secret/app` | `json` |
+| AWS Secrets Manager | `aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text` | `json` |
+| `sops` / `age` | `sops decrypt --output-type json secrets.yaml` | `json` |
+| `pass` / macOS Keychain | `pass show api/openai` | `raw` |
+| `.env` files | `cat .env` | `dotenv` |
 
 ## How it works
 

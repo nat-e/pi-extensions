@@ -22,6 +22,8 @@ interface Config {
   skill?: boolean;
   /** Runs Pi as a judge for `llm-rubric`: no tools, extensions or workspace. */
   grader?: boolean;
+  /** Runs Pi in an empty folder with only `pi-web-access`, to test whether web search finds this package. */
+  discovery?: boolean;
   timeoutMs?: number;
 }
 
@@ -84,6 +86,11 @@ export default class PiProvider implements ApiProvider {
     const root = await mkdtemp(join(tmpdir(), "pi-secrets-eval-"));
     try {
       const workspace = join(root, "workspace");
+      if (this.config.discovery) {
+        await mkdir(workspace);
+        const run = await this.runDiscovery(prompt, root, workspace);
+        return toResponse(run, `USER: ${prompt}\n\n${run.trace.transcript}`);
+      }
       await cp(join(fixturesDir, "workspace"), workspace, { recursive: true });
       const run = context?.test?.metadata?.subagents
         ? await this.runWithSubagents(prompt, root, workspace)
@@ -130,6 +137,35 @@ export default class PiProvider implements ApiProvider {
       addSubagentSession(run.trace, await readFile(join(sessionDir, file), "utf8"));
     }
     return run;
+  }
+
+  /**
+   * Runs Pi in an empty folder with no built-in tools and only `pi-web-access`, so the agent can search the web
+   * without seeing this checkout or the user's installed extensions.
+   */
+  private async runDiscovery(prompt: string, root: string, workspace: string): Promise<Run> {
+    const userAgentDir = getAgentDir();
+    const webAccess = join(userAgentDir, "npm/node_modules/pi-web-access");
+    if (!existsSync(webAccess)) {
+      throw new Error(`Discovery eval requires pi-web-access. Install it with: pi install npm:pi-web-access`);
+    }
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir);
+    await writeFile(join(agentDir, "settings.json"), JSON.stringify({ packages: [webAccess] }));
+    for (const file of ["auth.json", "web-search.json"]) {
+      const source = join(userAgentDir, file);
+      if (existsSync(source)) await symlink(source, join(agentDir, file));
+    }
+    const args = [
+      ...isolationArgs(this.config),
+      "--no-session",
+      "--no-builtin-tools",
+      "--agent-dir",
+      agentDir,
+      "--",
+      prompt,
+    ];
+    return runPi(args, workspace, this.config.timeoutMs);
   }
 
   private skillArgs(): string[] {

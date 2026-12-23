@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"packages/*/tests/**/*.test.ts\"",
     "eval": "PROMPTFOO_DISABLE_TELEMETRY=1 promptfoo eval -c packages/pi-secrets/evals/promptfooconfig.yaml --no-cache --no-share --repeat 3",
+    "eval:discovery": "PROMPTFOO_DISABLE_TELEMETRY=1 promptfoo eval -c packages/pi-secrets/evals/discovery.yaml --no-cache --no-share --repeat 1",
     "eval:view": "PROMPTFOO_DISABLE_TELEMETRY=1 promptfoo view"
   },
   "devDependencies": {

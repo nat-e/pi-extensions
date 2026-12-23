@@ -18,7 +18,7 @@ Install one with `pi install npm:@nat-e/<package>`.
 
 ### `@nat-e/pi-secrets`
 
-![@nat-e/pi-secrets asking for STAGING_API_KEY, running deploy.sh and redacting the secret in the output](packages/pi-secrets/docs/preview.png)
+![@nat-e/pi-secrets asking for API_KEY, loading WEBHOOK_SECRET with curl, redacting run_with_secrets output and displaying the secret privately](packages/pi-secrets/docs/preview.png)
 
 ## Development
 

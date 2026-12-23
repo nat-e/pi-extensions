@@ -4,13 +4,16 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/nat-e/pi-extensions/blob/main/LICENSE)
 [![CI](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml)
 
-Your coding agent needs a password or API key, but anything you paste in chat goes to the model provider and lands in Pi's session file. `@nat-e/pi-secrets` keeps those values out of the conversation while [Pi](https://pi.dev) runs commands with them as `$NAME` environment variables.
+Tools for [Pi](https://pi.dev) agents to ask for, load, use and show secrets while keeping their values out of the conversation, plus a skill that teaches agents when and how to use them.
 
-It works with your existing `sops`, `age` or `chezmoi` files—no new vault to manage—and shares loaded secrets with subagents in the same Pi process.
+- **`ask_secret`** — Opens a masked popup to enter or paste a secret into the in-memory vault.
+- **`load_secrets`** — Runs a command from any CLI secret store (1Password, Bitwarden, HashiCorp Vault, AWS Secrets Manager, `sops`, `age`, `pass`, `curl`, `.env` files) and stores the values in memory, returning only their names.
+- **`run_with_secrets`** — Runs a shell command with the stored secrets injected as `$NAME` environment variables, redacting their exact values from the output sent back to the model.
+- **`show_secret`** — Opens a private popup to display a secret from the vault (or a command's output) and copies it to the clipboard.
 
 **It prevents accidents, not attacks.** It stops an assistant from asking for a secret in chat or printing one by mistake. It doesn't protect your secrets from a hijacked assistant, for example through prompt injection: see [Limits](#limits).
 
-![Demo of @nat-e/pi-secrets: asking for STAGING_API_KEY in a masked dialog, running deploy.sh with it, and redacting the printed secret in the output](https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/demo.gif)
+![Demo of @nat-e/pi-secrets: asking for API_KEY in a masked popup, loading WEBHOOK_SECRET with curl, verifying it with run_with_secrets while redacting the output, and displaying it privately with show_secret](https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/demo.gif)
 
 ## Install
 
@@ -31,25 +34,17 @@ Requires Pi 1.2 or newer.
 After installing, ask Pi in plain language:
 
 ```text
-Deploy the app with the database password from secrets.yaml.
+Fetch the staging webhook secret, verify it with ./verify-webhook.sh, and show it to me.
 ```
 
-Pi loads `DB_PASSWORD` with `load_secrets` and runs your deploy command with `run_with_secrets`. If the command prints the password by mistake, Pi replaces it with `[secret:DB_PASSWORD]`. When a secret isn't in a file, Pi opens a masked dialog instead of asking you to paste it in chat.
+Pi opens a masked popup for the API key (`ask_secret`), loads the webhook secret from the API (`load_secrets`), runs your script with `$WEBHOOK_SECRET` while redacting any accidental print (`run_with_secrets`), and shows the secret privately with clipboard copy (`show_secret`).
 
-## Tools
+## How it works
 
-| Tool | What it does |
-|---|---|
-| `ask_secret` | Asks you for a secret in a masked dialog and keeps it in memory until the session ends. |
-| `show_secret` | Shows you a stored secret, or the output of a command that prints one, in a private dialog, and copies it to the clipboard. |
-| `load_secrets` | Runs a command that prints secrets, such as `sops decrypt --output-type json secrets.yaml`, and stores them. Only their names reach the assistant. Reads JSON, dotenv or raw output. |
-| `run_with_secrets` | Runs a shell command with the stored secrets as `$NAME` environment variables. |
-
-How it keeps values out of the conversation:
-
-- Secrets live in memory until the session ends. The extension doesn't write them to disk.
-- Every stored value of at least 4 characters is replaced with `[secret:NAME]` in the result of every tool, both for the assistant and in Pi's session file.
-- Common ways to decrypt with `sops`, `age` and `chezmoi` are blocked in `bash` and `run_with_secrets`, to steer the assistant to `load_secrets`.
+- **In-memory vault:** secrets live only in memory until the main session ends (or on `/new`, `/resume`, `/fork` and `/reload`). The extension doesn't write them to disk.
+- **Any CLI store:** `load_secrets` parses `json` (nested keys join with `_` in upper case), `dotenv` (`KEY=VALUE`) or `raw` output from any command—no separate vault to set up.
+- **Automatic redaction:** every stored value of at least 4 characters is replaced with `[secret:NAME]` in every tool result, both for the assistant and in Pi's session file.
+- **Decryption guard:** direct calls to `sops`, `age` and `chezmoi decrypt`/`cat` are blocked in `bash` and `run_with_secrets`, steering the assistant to `load_secrets`.
 
 `ask_secret` and `show_secret` open dialogs, so they need Pi's interactive mode. `load_secrets` opens none, so it works in `pi -p` too.
 

@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 import { Agent } from "./harness.ts";
 
 describe("run_with_secrets", () => {
@@ -78,7 +78,7 @@ describe("run_with_secrets", () => {
   });
 
   describe("with a process that leaves its group and keeps the output open", () => {
-    // Prints the process's ID to a file, as killing the command's group doesn't stop it.
+    // Writes the process's ID to a file: killing the command's group doesn't stop it, so the test must.
     const command = "perl -e 'use POSIX; if (!fork) { POSIX::setsid(); print STDERR $$; sleep 5 }' 2>left; sleep 5";
     const isOpen = (resource: string) => resource === "ProcessWrap" || resource === "PipeWrap";
     const openHandles = () => process.getActiveResourcesInfo().filter(isOpen);
@@ -95,7 +95,8 @@ describe("run_with_secrets", () => {
     });
     const assertStopped = async () => {
       assert.ok(performance.now() - start < 3000, "waited for the process");
-      await setImmediate();
+      // The pipes close a few event loop turns later.
+      await setTimeout(100);
       assert.deepEqual(openHandles(), handlesBefore);
     };
 

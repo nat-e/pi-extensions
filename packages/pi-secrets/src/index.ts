@@ -515,12 +515,6 @@ function runShell(
     let truncated = false;
     let settled = false;
 
-    const killTree = () => {
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {}
-    };
     const finish = (exitCode: number, errText?: string) => {
       if (settled) return;
       settled = true;
@@ -535,13 +529,25 @@ function runShell(
         truncated,
       });
     };
+    // Doesn't wait for "close": a process that left the group survives, and can keep the pipes open.
+    const stop = () => {
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      finish(1);
+    };
     const onAbort = () => {
       aborted = true;
-      killTree();
+      stop();
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      killTree();
+      stop();
     }, timeoutSeconds * 1000);
     signal?.addEventListener("abort", onAbort, { once: true });
 

@@ -1,16 +1,27 @@
 {
   "name": "@nat-e/pi-secrets",
   "version": "0.2.1",
-  "description": "Pi tools to enter, show and use secrets while keeping their values out of the conversation",
+  "description": "Tools and a skill for Pi agents to ask for, load, use and show secrets while keeping their values out of the conversation",
   "type": "module",
   "license": "MIT",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "secrets",
+    "credentials",
+    "vault",
+    "sops",
+    "age",
+    "redaction"
   ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nat-e/pi-extensions.git",
     "directory": "packages/pi-secrets"
+  },
+  "bugs": {
+    "url": "https://github.com/nat-e/pi-extensions/issues"
   },
   "homepage": "https://github.com/nat-e/pi-extensions/tree/main/packages/pi-secrets#readme",
   "files": [
@@ -25,7 +36,9 @@
     ],
     "skills": [
       "./skills"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/preview.png",
+    "video": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-secrets/docs/demo.mp4"
   },
   "publishConfig": {
     "access": "public"

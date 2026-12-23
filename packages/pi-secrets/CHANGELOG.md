@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/nat-e/pi-extensions/compare/pi-secrets-v0.2.0...pi-secrets-v0.2.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* close secret leaks and correct the security claims ([#5](https://github.com/nat-e/pi-extensions/issues/5)) ([61f3ee4](https://github.com/nat-e/pi-extensions/commit/61f3ee42614d583d7b638d1e04c5eba5c3c16a5b))
+
 ## [0.2.0](https://github.com/nat-e/pi-extensions/compare/pi-secrets-v0.1.0...pi-secrets-v0.2.0) (2026-12-22)
 
 

@@ -19,7 +19,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { enterVault, type Membership, MIN_SCRUB_LENGTH } from "./vault.ts";
+import { enterVault, type Membership, MIN_SCRUB_LENGTH, WITHHELD } from "./vault.ts";
 
 type Request = {
   mode: "ask" | "show";
@@ -555,19 +555,26 @@ export default function (pi: ExtensionAPI) {
 
   // Hide every stored secret, whichever agent stored it, from tool results.
   pi.on("tool_result", (event, ctx) => {
-    const { vault } = session(ctx);
-    let changed = false;
-    const content = event.content.map((item) => {
-      if (item.type !== "text") return item;
-      const cleaned = vault.scrub(item.text);
-      if (cleaned === item.text) return item;
-      changed = true;
-      return { ...item, text: cleaned };
-    });
-    const structured = event.structuredContent !== undefined ? vault.scrub(event.structuredContent) : undefined;
-    if (structured !== event.structuredContent) changed = true;
-    if (!changed) return undefined;
-    return event.structuredContent !== undefined ? { content, structuredContent: structured } : { content };
+    try {
+      const { vault } = session(ctx);
+      const content = event.content.map((item) => {
+        if (item.type !== "text") return item;
+        const text = vault.scrub(item.text);
+        return text === item.text ? item : { ...item, text };
+      });
+      const structuredContent =
+        event.structuredContent === undefined ? undefined : vault.scrub(event.structuredContent);
+
+      const changed =
+        content.some((item, index) => item !== event.content[index]) || structuredContent !== event.structuredContent;
+      return changed ? { content, structuredContent } : undefined;
+    } catch {
+      // Pi uses the original result when a handler throws, or for any field left undefined.
+      return {
+        ...textResult(WITHHELD, true),
+        structuredContent: event.structuredContent === undefined ? undefined : WITHHELD,
+      };
+    }
   });
 
   pi.registerTool({

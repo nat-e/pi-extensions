@@ -6,6 +6,9 @@ export const MIN_SCRUB_LENGTH = 4;
 // Lines of a multi-line value, such as a PEM key, stay hidden when an output reflows it.
 const MIN_LINE_SCRUB_LENGTH = 16;
 
+/** Replaces an output whose secrets couldn't be hidden. */
+export const WITHHELD = "The stored secrets couldn't be hidden, so this output was withheld.";
+
 /** Outcome of storing a value: "replaced" if its name had a different one, "closed" if the main session has ended. */
 export type StoreResult = "stored" | "replaced" | "closed";
 
@@ -18,7 +21,7 @@ export interface Vault {
   env(): Record<string, string>;
   /**
    * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. Returns the same
-   * object when nothing changed.
+   * object when nothing changed. Throws an error that quotes nothing if it fails: withhold the value then.
    */
   scrub(text: string): string;
   scrub(value: JsonValue): JsonValue;
@@ -94,7 +97,8 @@ class SharedVault implements Vault {
   private readonly values = new Map<string, string>();
   // Every value stored stays hidden, even after its name gets a new value.
   private readonly hidden = new Map<string, string>();
-  private pattern: RegExp | undefined;
+  // The hidden values that start with each run of MIN_SCRUB_LENGTH characters, longest first. Built on first use.
+  private hiddenByStart: Map<string, string[]> | undefined;
   // The main session's context, which throws once stale. Undefined once the vault is closed.
   private owner: ExtensionContext | undefined;
   private readonly closing = new AbortController();
@@ -122,7 +126,7 @@ class SharedVault implements Vault {
     for (const part of [value, ...lines]) {
       if (part.length >= MIN_SCRUB_LENGTH) this.hidden.set(part, name);
     }
-    this.pattern = undefined;
+    this.hiddenByStart = undefined;
     return previous === undefined || previous === value ? "stored" : "replaced";
   }
 
@@ -138,19 +142,12 @@ class SharedVault implements Vault {
   scrub(value: JsonValue): JsonValue;
   scrub(value: JsonValue): JsonValue {
     if (this.hidden.size === 0) return value;
-    if (typeof value === "string") return this.scrubText(value);
-    if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) {
-      const next = value.map((item) => this.scrub(item));
-      return next.some((item, index) => item !== value[index]) ? next : value;
+    try {
+      return this.scrubValue(value);
+    } catch {
+      // The original error can quote a secret.
+      throw new Error(WITHHELD);
     }
-    let changed = false;
-    const next: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(value)) {
-      next[key] = this.scrub(item);
-      if (next[key] !== item) changed = true;
-    }
-    return changed ? next : value;
   }
 
   async withTerminal<T>(
@@ -188,22 +185,48 @@ class SharedVault implements Vault {
     this.owner = undefined;
   }
 
-  // One pass, longest value first, so a value never matches inside another's placeholder.
+  private scrubValue(value: JsonValue): JsonValue {
+    if (typeof value === "string") return this.scrubText(value);
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+      const next = value.map((item) => this.scrubValue(item));
+      return next.some((item, index) => item !== value[index]) ? next : value;
+    }
+    let changed = false;
+    const next: Record<string, JsonValue> = {};
+    for (const [key, item] of Object.entries(value)) {
+      next[key] = this.scrubValue(item);
+      if (next[key] !== item) changed = true;
+    }
+    return changed ? next : value;
+  }
+
+  // One pass, longest value first, so a value never matches inside another's placeholder. Not a RegExp: V8 refuses
+  // one built from a large value, and its error quotes them all.
   private scrubText(text: string): string {
-    if (text.length < MIN_SCRUB_LENGTH) return text;
-    this.pattern ??= new RegExp(
-      [...this.hidden.keys()]
-        .sort((a, b) => b.length - a.length)
-        .map((value) => escapeRegExp(value))
-        .join("|"),
-      "g",
-    );
-    return text.replace(this.pattern, (match) => `[secret:${this.hidden.get(match)}]`);
+    this.hiddenByStart ??= groupByStart(this.hidden.keys());
+    const pieces: string[] = [];
+    let copied = 0;
+    let position = 0;
+    while (position + MIN_SCRUB_LENGTH <= text.length) {
+      const candidates = this.hiddenByStart.get(text.slice(position, position + MIN_SCRUB_LENGTH));
+      const match = candidates?.find((value) => text.startsWith(value, position));
+      if (match === undefined) {
+        position++;
+        continue;
+      }
+      pieces.push(text.slice(copied, position), `[secret:${this.hidden.get(match)}]`);
+      position += match.length;
+      copied = position;
+    }
+    return copied === 0 ? text : pieces.join("") + text.slice(copied);
   }
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Groups values by their first MIN_SCRUB_LENGTH characters, longest first. */
+function groupByStart(values: Iterable<string>): Map<string, string[]> {
+  const longestFirst = [...values].sort((a, b) => b.length - a.length);
+  return Map.groupBy(longestFirst, (value) => value.slice(0, MIN_SCRUB_LENGTH));
 }
 
 /** Resolves when `promise` settles or `signal` aborts. */

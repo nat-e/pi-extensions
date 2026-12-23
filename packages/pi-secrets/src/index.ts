@@ -576,21 +576,26 @@ export default function (pi: ExtensionAPI) {
     return undefined;
   });
 
-  // Hide every stored secret, whichever agent stored it, from tool results.
+  // Hide every stored secret, whichever agent stored it, from tool results. The agent sees the content, a script the
+  // structured content, and Pi saves the details in the session file.
   pi.on("tool_result", (event, ctx) => {
     try {
       const { vault } = session(ctx);
-      const content = event.content.map((item) => {
+      // Pi accepts a result without content, whatever its types say.
+      const original = event.content ?? [];
+      const content = original.map((item) => {
         if (item.type !== "text") return item;
         const text = vault.scrub(item.text);
         return text === item.text ? item : { ...item, text };
       });
-      const structuredContent =
-        event.structuredContent === undefined ? undefined : vault.scrub(event.structuredContent);
+      const details = vault.scrub(event.details);
+      const structuredContent = vault.scrub(event.structuredContent) as typeof event.structuredContent;
 
       const changed =
-        content.some((item, index) => item !== event.content[index]) || structuredContent !== event.structuredContent;
-      return changed ? { content, structuredContent } : undefined;
+        content.some((item, index) => item !== original[index]) ||
+        details !== event.details ||
+        structuredContent !== event.structuredContent;
+      return changed ? { content, details, structuredContent } : undefined;
     } catch {
       // Pi uses the original result when a handler throws, or for any field left undefined.
       return {

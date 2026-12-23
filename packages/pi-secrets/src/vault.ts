@@ -1,4 +1,3 @@
-import type { JsonValue } from "@earendil-works/pi-ai";
 import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 
 /** The shortest value hidden from outputs; shorter ones would hide common words. */
@@ -23,11 +22,12 @@ export interface Vault {
   /** Every stored secret, as environment variables. */
   env(): Record<string, string>;
   /**
-   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside a JSON value. Returns the same
-   * object when nothing changed. Throws an error that quotes nothing if it fails: withhold the value then.
+   * Replaces every value ever stored with `[secret:NAME]`, in text or in any text inside arrays and plain objects, keys
+   * included. Returns the same object when nothing changed. Throws an error that quotes nothing if it fails: withhold
+   * the value then.
    */
   scrub(text: string): string;
-  scrub(value: JsonValue): JsonValue;
+  scrub(value: unknown): unknown;
   /** Whether dialogs can open: the vault is open and its main session runs in the terminal app (`ctx.mode` is "tui"). */
   readonly hasTerminal: boolean;
   /**
@@ -143,8 +143,8 @@ class SharedVault implements Vault {
   }
 
   scrub(text: string): string;
-  scrub(value: JsonValue): JsonValue;
-  scrub(value: JsonValue): JsonValue {
+  scrub(value: unknown): unknown;
+  scrub(value: unknown): unknown {
     if (this.hidden.size === 0) return value;
     try {
       return this.scrubValue(value);
@@ -189,20 +189,17 @@ class SharedVault implements Vault {
     this.owner = undefined;
   }
 
-  private scrubValue(value: JsonValue): JsonValue {
+  private scrubValue(value: unknown): unknown {
     if (typeof value === "string") return this.scrubText(value);
-    if (value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) {
       const next = value.map((item) => this.scrubValue(item));
-      return next.some((item, index) => item !== value[index]) ? next : value;
+      return next.some((item, index) => !Object.is(item, value[index])) ? next : value;
     }
-    let changed = false;
-    const next: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(value)) {
-      next[key] = this.scrubValue(item);
-      if (next[key] !== item) changed = true;
-    }
-    return changed ? next : value;
+    if (!isPlainObject(value)) return value;
+    const entries = Object.entries(value);
+    const next = entries.map(([key, item]) => [this.scrubText(key), this.scrubValue(item)] as const);
+    const changed = next.some(([key, item], index) => key !== entries[index][0] || !Object.is(item, entries[index][1]));
+    return changed ? Object.fromEntries(next) : value;
   }
 
   // One pass, longest value first, so a value never matches inside another's placeholder. Not a RegExp: V8 refuses
@@ -225,6 +222,13 @@ class SharedVault implements Vault {
     }
     return copied === 0 ? text : pieces.join("") + text.slice(copied);
   }
+}
+
+/** Whether a value is an object like those JSON.parse makes, including one from another realm, such as a sandbox. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
 }
 
 /** Groups values by their first MIN_SCRUB_LENGTH characters, longest first. */

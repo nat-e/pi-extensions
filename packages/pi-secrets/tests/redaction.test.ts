@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { Agent } from "./harness.ts";
+import { Agent, type ToolResult } from "./harness.ts";
 
 describe("redaction", () => {
   let agent: Agent;
@@ -45,6 +45,61 @@ describe("redaction", () => {
       agent.seen(`shared-prefix-4999-end ${filler}shared-prefix-0-end`),
       `[secret:KEY_4999] ${filler}[secret:KEY_0]`,
     );
+  });
+
+  it("hides values in details, however nested, and in object keys", async () => {
+    await agent.load("TOKEN", "token-value");
+    const structuredContent = { "token-value": ["a token-value"] };
+    const nested = JSON.parse('{"__proto__": "token-value"}');
+
+    const result = agent.finalResult({
+      content: [{ type: "text", text: "Edited." }],
+      details: { diff: "+ token-value", lines: 3, edits: [{ "token-value": null }, nested] },
+      structuredContent,
+      isError: false,
+    });
+
+    assert.deepEqual(result, {
+      content: [{ type: "text", text: "Edited." }],
+      details: {
+        diff: "+ [secret:TOKEN]",
+        lines: 3,
+        edits: [{ "[secret:TOKEN]": null }, JSON.parse('{"__proto__": "[secret:TOKEN]"}')],
+      },
+      structuredContent: { "[secret:TOKEN]": ["a [secret:TOKEN]"] },
+      isError: false,
+    });
+  });
+
+  it("leaves other details alone", async () => {
+    await agent.load("TOKEN", "token-value");
+    const date = new Date();
+    const files = new Map([["a", 1]]);
+    const unchanged = { lines: ["b"] };
+
+    const text = agent.finalResult({ content: [], details: "token-value", isError: false });
+    const mixed = agent.finalResult({
+      content: [],
+      details: { diff: "token-value", date, files, unchanged },
+      isError: false,
+    });
+    const clean = { date, files, unchanged, ratio: Number.NaN };
+
+    assert.equal(text.details, "[secret:TOKEN]");
+    const details = mixed.details as Record<string, unknown>;
+    assert.equal(details.diff, "[secret:TOKEN]");
+    assert.equal(details.date, date);
+    assert.equal(details.files, files);
+    assert.equal(details.unchanged, unchanged);
+    assert.equal(agent.finalResult({ content: [], details: clean, isError: false }).details, clean);
+  });
+
+  it("leaves a result without content alone", async () => {
+    await agent.load("TOKEN", "token-value");
+    // An extension's untyped tool can return no content, which Pi accepts.
+    const result = { details: { lines: 3 }, isError: false } as unknown as ToolResult;
+
+    assert.deepEqual(agent.finalResult(result), result);
   });
 
   it("withholds the whole result when redaction fails", async () => {

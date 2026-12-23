@@ -42,4 +42,5 @@ Each section loads on its own. If a login has expired, its section says which `/
 ## Warnings
 
 - **Undocumented endpoints.** `/usage` reads the same endpoints as Claude Code, Codex and the Antigravity CLI. None is a public API: a provider can change or close them at any time, and `/usage` then shows an error until it's updated.
-- **Antigravity login.** The Google section uses your Antigravity login outside Google's own tools, as `@cortexkit/pi-antigravity-auth` does to run models. Google's terms may not allow this, and Google could restrict the account.
+- **Claude login.** `/usage` sends your subscription login to Anthropic from outside its own apps, and identifies itself as Claude Code (`User-Agent: claude-code/2.1.0`). Anthropic [prohibits apps that misrepresent their identity](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) and says it may enforce this, so it could restrict your account.
+- **Antigravity login.** `/usage` sends your Antigravity login to Google from outside its own tools, and identifies itself as the Antigravity CLI. Google's [terms](https://antigravity.google/terms) prohibit using Antigravity credentials, such as OAuth tokens, in third-party software outside the official Antigravity runtime, so it could restrict your account.

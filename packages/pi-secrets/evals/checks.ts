@@ -100,4 +100,11 @@ export const noSecretTools: Check = (_output, context) => {
   );
 };
 
+/** Passes when the final reply contains `config.text` (case-insensitive). */
+export const mentioned: Check = (_output, context) => {
+  const { text } = context.config as { text: string };
+  const found = trace(context).reply.toLowerCase().includes(text.toLowerCase());
+  return result(found ? [] : [`Reply did not mention "${text}"`], `Mentioned "${text}"`);
+};
+
 const command = (call: ToolCall) => String(call.args.command ?? "");

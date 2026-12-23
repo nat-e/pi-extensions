@@ -1,5 +1,6 @@
 node_modules/
 *.tgz
+.wt/
 
 # Eval fixture with fake values
 !packages/pi-secrets/evals/fixtures/workspace/.env

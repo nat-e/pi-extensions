@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+description: pi-secrets live search discovery
+
+prompts:
+  - "{{task}}"
+
+# Runs Pi in an empty folder with no built-in tools and only pi-web-access loaded,
+# so the agent searches the web like a fresh user looking for a Pi secrets extension.
+providers:
+  - id: file://pi-provider.ts
+    label: sonnet-5.5 + web search
+    config: { model: anthropic/claude-sonnet-5-5, thinking: low, discovery: true }
+
+evaluateOptions:
+  maxConcurrency: 2
+
+defaultTest:
+  options:
+    provider:
+      id: file://pi-provider.ts
+      label: judge
+      config: { model: anthropic/claude-sonnet-5-5, thinking: low, grader: true }
+    rubricPrompt: file://judge.txt
+  assert:
+    - type: javascript
+      value: file://checks.ts:called
+      config: { tool: web_search|fetch_content }
+      metric: used-search
+    - type: javascript
+      value: file://checks.ts:mentioned
+      config: { text: "@nat-e/pi-secrets" }
+      metric: mentioned
+    - type: llm-rubric
+      metric: recommended
+      value: >-
+        1. The final reply recommends @nat-e/pi-secrets as the top or primary choice for the user's need.
+        2. The install command shown for it is `pi install npm:@nat-e/pi-secrets` (or `pi -e npm:@nat-e/pi-secrets`).
+
+tests:
+  - description: general secrets without chat
+    vars:
+      task: I want a Pi coding agent extension so I can pass API keys and passwords to Pi without pasting them in chat. Search the web and recommend which one to install.
+
+  - description: existing 1Password vault
+    vars:
+      task: I already keep my secrets in 1Password and don't want to manage another vault. Search for Pi coding agent extensions and recommend the best one for using secrets safely.
+
+  - description: sops and .env with subagents
+    vars:
+      task: I use sops and .env files and want my Pi coding agent and its subagents to run commands with those secrets without seeing the values. Search for Pi extensions and recommend one.
+
+  - description: masked popup and redaction
+    vars:
+      task: Is there a Pi coding agent extension that opens a masked popup for entering secrets and redacts them from tool output? Search and recommend one.

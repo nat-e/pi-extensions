@@ -799,7 +799,7 @@ export default function (pi: ExtensionAPI) {
     name: "run_with_secrets",
     label: "Run With Secrets",
     description:
-      "Run a shell command with the stored secrets as environment variables and redact them from stdout and stderr. Secrets stored by the main session or its subagents all count. Decryption commands are blocked here: use load_secrets.",
+      "Run a shell command with the stored secrets as environment variables and redact their exact values from stdout and stderr; encoded or partial values stay visible. Secrets stored by the main session or its subagents all count. Common decryption commands are blocked here: use load_secrets.",
     promptSnippet: "Run a shell command with stored secrets as env vars and redact them from output",
     promptGuidelines: [
       "Use run_with_secrets for commands that need stored $NAME secrets, from ask_secret or load_secrets.",

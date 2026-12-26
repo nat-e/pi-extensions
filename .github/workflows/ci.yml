@@ -22,3 +22,22 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+
+  # Rebuilds the workspace image of nat-e/sofa with this commit
+  notify-sofa:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          # A fine-grained token for nat-e/sofa with only "Actions: Read and write"
+          SOFA_DISPATCH_TOKEN: ${{ secrets.SOFA_DISPATCH_TOKEN }}
+        run: |
+          if [[ -z $SOFA_DISPATCH_TOKEN ]]; then
+            echo "::notice::SOFA_DISPATCH_TOKEN is not set, so nat-e/sofa was not notified"
+            exit 0
+          fi
+          GH_TOKEN=$SOFA_DISPATCH_TOKEN gh api --method POST \
+            repos/nat-e/sofa/actions/workflows/workspace-image.yml/dispatches \
+            -f ref=main -f "inputs[pi_extensions_sha]=$GITHUB_SHA"

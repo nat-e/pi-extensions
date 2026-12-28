@@ -20,6 +20,8 @@ Try it for one session without installing:
 pi -e npm:@nat-e/pi-mcp-skills
 ```
 
+With `-e`, subagents may run without the extension and can't load these skills. Install it to use them there.
+
 Requires Pi 1.0 or newer. There is nothing to configure: it uses the servers from `~/.pi/agent/mcp.json`, from `.pi/mcp.json` in projects you trust, and from other extensions, by [Pi's own rules](https://pi.dev/docs/latest/mcp). Run `/reload` after you add a server or sign in to one.
 
 ## Try it

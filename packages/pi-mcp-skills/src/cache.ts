@@ -211,6 +211,6 @@ ${instructions}
 
 function renderPlaceholder({ name, entry }: CachedSkill): string {
   return `${renderFrontmatter(name, entry)}
-NOT LOADED: this is a placeholder, not the instructions of the skill "${name}". Pi downloads them when this file is opened with the read tool, or when the user sends /skill:${name}. If you see this text, the skill was not loaded: open this file again with the read tool, and don't guess what the skill says.
+NOT LOADED: this is a placeholder, not the instructions of the skill "${name}". Pi downloads them when this file is opened with the read tool, or when the user sends /skill:${name}. If you see this text, the skill was not loaded: open this file once more with the read tool. If that shows the same, this agent runs without @nat-e/pi-mcp-skills and can't load the skill: say so, and don't guess what the skill says.
 `;
 }

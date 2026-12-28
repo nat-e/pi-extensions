@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { describeFiles, FakeHttpServer, makeSkill } from "./fake-server.ts";
+import { SkillCache } from "../src/cache.ts";
+import { parseEntry } from "../src/entry.ts";
+import { describeFiles, type Entry, FakeHttpServer, makeSkill } from "./fake-server.ts";
 import { configure, keyOf, Session, useFolders } from "./harness.ts";
 
 describe("skills of MCP servers", () => {
@@ -83,19 +96,47 @@ describe("skills of MCP servers", () => {
       await slow.stop();
     });
 
-    it("can be ended while a server doesn't answer", async () => {
-      server.silent.add("initialize");
+    it("ends at once and without a notice while a server doesn't answer", async () => {
+      await (await start()).end();
+      server.silent.add("skills/list");
       const session = new Session({ folders });
       const discovery = session.discover();
+      await sleep(100);
       const startTime = Date.now();
       await session.end();
       await discovery;
 
       assert.ok(Date.now() - startTime < 2_000);
+      assert.deepEqual(session.notifications, []);
+      assert.equal(server.sessions.size, 0);
+    });
+
+    it("skips invalid entries, however many there are", async () => {
+      const junk = Array.from({ length: 200_000 }, () => ({ entry: 0 as unknown as Entry, files: {} }));
+      server.skills = [...junk, ...server.skills];
+      const session = await start();
+
+      assert.deepEqual(session.names, ["linear-triage"]);
+      const lines = session.notifications[0].split("\n");
+      assert.deepEqual([lines.length, lines.at(-1)], [7, "  linear: skipped 199995 more skills"]);
+    });
+
+    it("says when a skill can't be saved", async () => {
+      writeFileSync(join(folders.agent, "mcp-skills"), "not a folder");
+      const session = await start();
+
+      assert.deepEqual(session.names, []);
+      assert.match(session.notifications[0], /linear: skipped "triage": its files can't be saved \(ENOTDIR|EEXIST\)/);
+    });
+
+    it("works with a relative path to Pi's folder", async () => {
+      process.env.PI_CODING_AGENT_DIR = relative(process.cwd(), folders.agent);
+
+      assert.match((await (await start()).send("/skill:linear-triage")) ?? "", /Read `references/);
     });
 
     it("does nothing when the user turned MCP off", async () => {
-      const session = await start({ settings: { extensions: ["-builtin:mcp"] } });
+      const session = await start({ hasBuiltInMcp: false });
 
       assert.deepEqual(session.names, []);
       assert.deepEqual(server.requests, []);
@@ -149,6 +190,62 @@ describe("skills of MCP servers", () => {
       await session.send("/skill:linear-logo");
 
       assert.deepEqual(readFileSync(session.path("linear-logo", "logo.png")), bytes);
+    });
+
+    it("recognizes every spelling of a path that Pi's file tools accept", async () => {
+      server.skills = [makeSkill("triage", { files: { "my%20docs/%C3%A9t%C3%A9.md": "summer" } })];
+      const spell = (session: Session) => {
+        const path = session.path("linear-triage", "my docs/été.md");
+        const inside = path.slice(folders.agent.length);
+        symlinkSync(folders.agent, join(folders.project, `link-${session.id}`));
+        return [
+          path,
+          `@${path}`,
+          path.normalize("NFD"),
+          pathToFileURL(path).href,
+          pathToFileURL(path).href.replace("mcp-skills", "%6dcp-skills"),
+          path.replace("mcp-skills/", "mcp-skills/./"),
+          path.replace("mcp-skills", "MCP-SKILLS"),
+          relative(folders.project, path),
+          join(folders.project, `link-${session.id}`, inside),
+        ];
+      };
+      for (const index of spell(await start()).keys()) {
+        rmSync(join(folders.agent, "mcp-skills"), { recursive: true });
+        const session = await start();
+        const spelling = spell(session)[index];
+        assert.deepEqual(await session.read(spelling), { text: "summer" }, spelling);
+      }
+    });
+
+    it("lets search tools into the folder of a skill, but not into that of all skills", async () => {
+      const session = await start();
+      const folder = dirname(session.path("linear-triage"));
+      const inside = await session.callTool("grep", { pattern: "x", path: folder });
+      assert.deepEqual([inside.blocked, inside.input.path], [undefined, folder]);
+      assert.match(readFileSync(session.path("linear-triage"), "utf8"), /Read `references/);
+
+      for (const path of [join(folders.agent, "mcp-skills"), join(folders.agent, "mcp-skills/linear")]) {
+        const { blocked } = await session.callTool("grep", { pattern: "x", path });
+        assert.match(blocked ?? "", /Use the folder of one skill/);
+      }
+      assert.equal((await session.callTool("ls", {})).blocked, undefined);
+      const similar = "/elsewhere/mcp-skills/linear/0123456789abcdef";
+      assert.equal((await session.callTool("bash", { command: `ls ${similar}` })).blocked, undefined);
+    });
+
+    it("stops waiting for another load when it's cancelled", async () => {
+      const session = await start();
+      server.silent.add("resources/read");
+      const input = () => ({ command: `cat ${session.path("linear-triage")}` });
+      const first = session.callTool("bash", input());
+      const startTime = Date.now();
+      const second = await session.callTool("bash", input(), AbortSignal.timeout(50));
+
+      assert.match(second.blocked ?? "", /it was cancelled/);
+      assert.ok(Date.now() - startTime < 1_000);
+      await session.end();
+      assert.match((await first).blocked ?? "", /it was cancelled/);
     });
 
     it("blocks a file that the server didn't list", async () => {
@@ -325,6 +422,17 @@ describe("skills of MCP servers", () => {
       assert.equal(readFileSync(first.path("linear-triage"), "utf8"), loaded);
     });
 
+    it("keeps a loaded skill when another session gets a list that doesn't match it", async () => {
+      server.skills = [makeSkill("triage", { frontmatter: { metadata: { version: 1 } } })];
+      const first = await start();
+      await first.send("/skill:linear-triage");
+      server.skills[0].entry.frontmatter = { ...server.skills[0].entry.frontmatter, metadata: { version: 2 } };
+      const second = await start();
+
+      assert.notEqual(second.path("linear-triage"), first.path("linear-triage"));
+      assert.doesNotMatch(readFileSync(first.path("linear-triage"), "utf8"), /NOT LOADED/);
+    });
+
     it("gives two sessions their own versions of a skill", async () => {
       const first = await start();
       await first.send("/skill:linear-triage");
@@ -348,13 +456,31 @@ describe("skills of MCP servers", () => {
       assert.deepEqual(readdirSync(folder).sort(), ["linear-triage", "source.md"]);
     });
 
+    it("never replaces a skill with a placeholder while another session loads it", async () => {
+      const skill = makeSkill("triage");
+      const entry = parseEntry(skill.entry);
+      const download = async () => Buffer.from(skill.files[entry.uri]);
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const caches = Array.from({ length: 6 }, () => new SkillCache(folders.agent));
+        const [first, ...others] = caches.map((cache) => ({ cache, folder: cache.folder("s", `s-${attempt}`, entry) }));
+        await Promise.all([
+          first.cache.load(first.folder, download),
+          ...others.map(({ cache, folder }) => cache.prepare(folder)),
+        ]);
+        assert.doesNotMatch(readFileSync(first.folder.skillFile, "utf8"), /NOT LOADED/, `attempt ${attempt}`);
+      }
+    });
+
     it("blocks a skill of an earlier session whose server is gone", async () => {
       const path = (await start()).path("linear-triage");
       configure(folders.agent, {});
-      const result = await (await start()).read(path);
+      const session = await start();
+      const result = await session.read(path);
+      const { blocked } = await session.callTool("bash", { command: `cat ${path}` });
 
       assert.ok("blocked" in result);
       assert.match(result.blocked, /isn't available in this session/);
+      assert.match(blocked ?? "", /isn't available in this session/);
     });
 
     it("deletes skills that no session has used for a week", async () => {
@@ -387,6 +513,16 @@ describe("skills of MCP servers", () => {
       assert.equal(server.count("initialize"), connections);
       await child.end();
       assert.match((await parent.send("/skill:linear-triage")) ?? "", /Read `references/);
+    });
+
+    it("can load skills after their parent has ended", async () => {
+      const parent = await start();
+      const child = await parent.subagent();
+      await parent.end();
+
+      assert.match((await child.send("/skill:linear-triage")) ?? "", /Read `references/);
+      await child.end();
+      assert.equal(server.sessions.size, 0);
     });
   });
 });

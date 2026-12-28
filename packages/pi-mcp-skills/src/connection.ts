@@ -26,7 +26,7 @@ const DEFAULT_TIMEOUT_SECONDS = 60;
 const RENEWAL_TIMEOUT_MS = 3_000;
 /** Enough for the largest file of a skill as Base64, or as JSON text with escapes. */
 const MAX_MESSAGE_BYTES = 2 * MAX_SKILL_BYTES;
-const MAX_LIST_PAGES = 50;
+const MAX_LIST_PAGES = 100;
 const MAX_REDIRECTS = 5;
 
 /** What connecting to a server needs from Pi. */
@@ -53,20 +53,16 @@ export class SkillConnection {
     return isRecord(extensions) && isRecord(extensions[SKILLS_EXTENSION]);
   }
 
-  /** Returns up to `limit` entries as the server sent them, unchecked, and whether there are more. */
-  async list(limit: number): Promise<{ entries: unknown[]; isComplete: boolean }> {
-    const entries: unknown[] = [];
+  /** Returns the entries as the server sent them, unchecked, page by page. */
+  async *list(): AsyncGenerator<unknown[]> {
     let cursor: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
-      const result = await this.request("skills/list", cursor === undefined ? {} : { cursor });
-      if (!Array.isArray(result.skills)) throw new SkillError("the server sent an invalid list of skills");
-      entries.push(...result.skills);
-      const next = result.nextCursor;
-      if (entries.length > limit) break;
-      if (typeof next !== "string" || next === "" || next === cursor) return { entries, isComplete: true };
-      cursor = next;
+      const { skills, nextCursor } = await this.request("skills/list", cursor === undefined ? {} : { cursor });
+      if (!Array.isArray(skills)) throw new SkillError("the server sent an invalid list of skills");
+      yield skills;
+      if (typeof nextCursor !== "string" || nextCursor === "" || nextCursor === cursor) return;
+      cursor = nextCursor;
     }
-    return { entries: entries.slice(0, limit), isComplete: false };
   }
 
   /** Returns the current entry of a skill as the server sent it, unchecked. */

@@ -37,7 +37,11 @@ const LIST_TIMEOUT_MS = 5_000;
 const LOAD_TIMEOUT_MS = 120_000;
 const MAX_SKILLS_PER_SERVER = 100;
 const MAX_PROBLEMS_PER_SERVER = 5;
-const KEY_IN_PATH = new RegExp(`${CACHE_FOLDER}[\\\\/]+[A-Za-z0-9_-]+[\\\\/]+([0-9a-f]{16})(?![0-9a-f])`, "g");
+const KEY = /(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])/g;
+const FOLDER_PATH = new RegExp(
+  `${CACHE_FOLDER}[\\\\/]+(?<server>[A-Za-z0-9_-]+)[\\\\/]+(?<key>[0-9a-f]{16})(?:[\\\\/]+(?<name>[a-z0-9-]+))?`,
+  "g",
+);
 
 /** The skills that the user's MCP servers had when a session started. Its subagents share it. */
 export class SkillCatalog {
@@ -47,8 +51,9 @@ export class SkillCatalog {
   private readonly connector: Connector;
   private readonly skills = new Map<string, CatalogSkill>();
   /** Aborted by `close`. */
-  private closing = new AbortController();
-  private pruning: Promise<void> = Promise.resolve();
+  private readonly closing = new AbortController();
+  private discovery: Promise<void> | undefined;
+  private pruning: Promise<void> | undefined;
 
   constructor(pi: PiEnvironment) {
     this.cache = new SkillCache(pi.agentDir);
@@ -59,25 +64,9 @@ export class SkillCatalog {
    * Lists the skills of all servers at once, without downloading them. Takes little more than 5 seconds at most, and
    * never rejects.
    */
-  async discover(servers: readonly Server[]): Promise<void> {
-    const listings = await Promise.all(servers.map((server) => this.list(server)));
-    const served = listings.flatMap(({ server, entries }) => entries.map((entry) => ({ server, entry })));
-    const names = assignNames(served.map(({ server, entry }): ServedSkill => ({ server: server.name, entry })));
-    this.problems.push(...listings.flatMap(({ problems }) => problems));
-
-    await Promise.all(
-      served.map(async ({ server, entry }, index) => {
-        const folder = this.cache.folder(server.name, names[index], entry);
-        try {
-          await this.cache.prepare(folder);
-        } catch (error) {
-          this.problems.push(`${server.name}: skipped "${entry.name}": ${describeError(error)}`);
-          return;
-        }
-        this.skills.set(folder.name, { server, listed: folder, current: folder, queue: Promise.resolve() });
-      }),
-    );
-    this.pruning = this.cache.prune();
+  discover(servers: readonly Server[]): Promise<void> {
+    this.discovery ??= this.listAll(servers);
+    return this.discovery;
   }
 
   /** The SKILL.md files for Pi to list, by name. */
@@ -88,6 +77,33 @@ export class SkillCatalog {
   /** Returns the listed version of the skill with this name in Pi. */
   find(name: string): SkillFolder | undefined {
     return this.skills.get(name)?.listed;
+  }
+
+  /**
+   * Returns the folder and file names that lead from the folder of all skills to an absolute path:
+   * `[server, key, name, ...]`. For a path elsewhere, returns undefined.
+   */
+  locate(path: string): string[] | undefined {
+    const names = this.cache.locate(path);
+    if (names) return names;
+    // The same folder can have another path through a link.
+    const segments = path.split(/[\\/]/);
+    const keyIndex = segments.findIndex((segment) => this.findByKey(segment));
+    return keyIndex > 0 ? segments.slice(keyIndex - 1) : undefined;
+  }
+
+  /**
+   * Returns the skill folders that a text names.
+   *
+   * @returns The listed or newer versions of skills, and the first folder that is none of those but exists.
+   */
+  findKeys(text: string): { known: SkillFolder[]; unknown?: { name?: string } } {
+    const keys = new Set([...text.matchAll(KEY)].map(([key]) => key));
+    const known = [...keys].map((key) => this.findByKey(key)).filter((folder) => folder !== undefined);
+    const unknown = [...text.matchAll(FOLDER_PATH)]
+      .map(({ groups = {} }) => groups)
+      .find(({ server, key }) => !this.findByKey(key) && this.cache.hasFolder(server, key));
+    return { known, ...(unknown ? { unknown: { name: unknown.name } } : {}) };
   }
 
   /** Returns the listed or newer version of a skill with this key. */
@@ -107,34 +123,63 @@ export class SkillCatalog {
   async load(name: string, signal?: AbortSignal): Promise<LoadedSkill> {
     const skill = this.skills.get(name);
     if (!skill) throw new SkillError(`There is no skill "${name}".`);
-    const loading = skill.queue.then(() => this.loadNow(skill, signal));
-    skill.queue = loading.catch(() => undefined);
-    return loading;
+    const timeout = AbortSignal.timeout(LOAD_TIMEOUT_MS);
+    const ended = AbortSignal.any([this.closing.signal, timeout, ...(signal ? [signal] : [])]);
+    const previous = skill.queue;
+    const loading = untilAborted(ended, previous).then(() => this.loadNow(skill, ended));
+    skill.queue = Promise.allSettled([previous, loading]);
+    try {
+      return await loading;
+    } catch (error) {
+      let reason = describeError(error);
+      if (timeout.aborted) reason = "the server took too long to answer";
+      else if (ended.aborted) reason = "it was cancelled";
+      const { server } = skill.listed;
+      throw new SkillError(`The skill "${name}" of the MCP server "${server}" was not loaded: ${reason}.`);
+    }
   }
 
-  /** Ends all that runs. A subagent that outlives the session can still load skills. */
+  /** Ends all that runs, for good. */
   async close(): Promise<void> {
     this.closing.abort();
-    this.closing = new AbortController();
+    await this.discovery;
     await Promise.all([this.connector.settle(), this.pruning]);
+  }
+
+  private async listAll(servers: readonly Server[]): Promise<void> {
+    const listings = await Promise.all(servers.map((server) => this.list(server)));
+    if (this.closing.signal.aborted) return;
+    const served = listings.flatMap(({ server, entries }) => entries.map((entry) => ({ server, entry })));
+    const names = assignNames(served.map(({ server, entry }): ServedSkill => ({ server: server.name, entry })));
+    this.problems.push(...listings.flatMap(({ problems }) => problems));
+
+    await Promise.all(
+      served.map(async ({ server, entry }, index) => {
+        const folder = this.cache.folder(server.name, names[index], entry);
+        try {
+          await this.cache.prepare(folder);
+        } catch (error) {
+          this.problems.push(`${server.name}: skipped "${entry.name}": ${describeError(error)}`);
+          return;
+        }
+        this.skills.set(folder.name, { server, listed: folder, current: folder, queue: Promise.resolve() });
+      }),
+    );
+    this.pruning = this.cache.prune();
   }
 
   private async list(server: Server): Promise<Listing> {
     const signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]);
     const { name } = server;
     let hasSkills = false;
+    const listSkills = async (connection: SkillConnection) => {
+      hasSkills = connection.hasSkills;
+      return hasSkills ? readList(name, connection.list()) : { entries: [], problems: [] };
+    };
     try {
-      const listed = await untilAborted(
-        signal,
-        this.connector.use(server, signal, async (connection) => {
-          hasSkills = connection.hasSkills;
-          return hasSkills ? connection.list(MAX_SKILLS_PER_SERVER) : { entries: [], isComplete: true };
-        }),
-      );
-      const { entries, problems } = parseEntries(name, listed.entries);
-      if (!listed.isComplete) problems.push(`${name}: only its first ${MAX_SKILLS_PER_SERVER} skills are available`);
-      return { server, entries, problems };
+      return { server, ...(await untilAborted(signal, this.connector.use(server, signal, listSkills))) };
     } catch (error) {
+      if (this.closing.signal.aborted) return { server, entries: [], problems: [] };
       // Pi reports servers that don't connect. This only adds what's missing because of it.
       const isExpected = hasSkills || (await this.cache.hasServer(name));
       const reason = signal.aborted ? "it took too long to answer" : describeError(error);
@@ -142,24 +187,10 @@ export class SkillCatalog {
     }
   }
 
-  private async loadNow(skill: CatalogSkill, callerSignal: AbortSignal | undefined): Promise<LoadedSkill> {
-    const timeout = AbortSignal.timeout(LOAD_TIMEOUT_MS);
-    const signal = AbortSignal.any([this.closing.signal, timeout, ...(callerSignal ? [callerSignal] : [])]);
-    try {
-      const text =
-        (await this.loadSaved(skill.current)) ??
-        (await untilAborted(
-          signal,
-          this.connector.use(skill.server, signal, (connection) => this.download(skill, connection)),
-        ));
-      return { folder: skill.current, text, isNewer: skill.current.key !== skill.listed.key };
-    } catch (error) {
-      let reason = describeError(error);
-      if (timeout.aborted) reason = "the server took too long to answer";
-      else if (signal.aborted) reason = "it was cancelled";
-      const { name, server } = skill.listed;
-      throw new SkillError(`The skill "${name}" of the MCP server "${server}" was not loaded: ${reason}.`);
-    }
+  private async loadNow(skill: CatalogSkill, signal: AbortSignal): Promise<LoadedSkill> {
+    const download = () => this.connector.use(skill.server, signal, (connection) => this.download(skill, connection));
+    const text = (await this.loadSaved(skill.current)) ?? (await untilAborted(signal, download()));
+    return { folder: skill.current, text, isNewer: skill.current.key !== skill.listed.key };
   }
 
   /** Returns the text of a skill whose files are all on disk, or undefined if it has to be downloaded. */
@@ -195,26 +226,46 @@ export class SkillCatalog {
   }
 }
 
-function parseEntries(server: string, raw: readonly unknown[]): { entries: SkillEntry[]; problems: string[] } {
+/** Checks the entries of a server page by page, up to the limit. Keeps nothing of the invalid ones but the reason. */
+async function readList(
+  server: string,
+  pages: AsyncIterable<unknown[]>,
+): Promise<{ entries: SkillEntry[]; problems: string[] }> {
   const entries = new Map<string, SkillEntry>();
   const problems: string[] = [];
-  for (const value of raw) {
-    try {
-      const entry = parseEntry(value);
-      if (entries.has(entry.uri)) throw new SkillError("the server listed it twice");
-      entries.set(entry.uri, entry);
-    } catch (error) {
-      const name = isRecord(value) && isRecord(value.frontmatter) ? value.frontmatter.name : undefined;
-      // An invalid name isn't shown, as it can hold anything.
-      const label = typeof name === "string" && /^[a-z0-9-]{1,64}$/.test(name) ? `"${name}"` : "a skill";
-      problems.push(`${server}: skipped ${label}: ${describeError(error)}`);
+  let skippedCount = 0;
+  const result = () => {
+    const hiddenCount = skippedCount - problems.length;
+    const more = hiddenCount > 0 ? [`${server}: skipped ${hiddenCount} more skills`] : [];
+    return { entries: [...entries.values()], problems: [...problems, ...more] };
+  };
+
+  for await (const page of pages) {
+    for (const value of page) {
+      if (entries.size === MAX_SKILLS_PER_SERVER) {
+        const { problems: skipped } = result();
+        const limit = `${server}: only its first ${MAX_SKILLS_PER_SERVER} skills are available`;
+        return { entries: [...entries.values()], problems: [...skipped, limit] };
+      }
+      try {
+        const entry = parseEntry(value);
+        if (entries.has(entry.uri)) throw new SkillError("the server listed it twice");
+        entries.set(entry.uri, entry);
+      } catch (error) {
+        skippedCount++;
+        if (problems.length < MAX_PROBLEMS_PER_SERVER) {
+          problems.push(`${server}: skipped ${describeSkill(value)}: ${describeError(error)}`);
+        }
+      }
     }
   }
-  if (problems.length > MAX_PROBLEMS_PER_SERVER) {
-    const count = problems.length - MAX_PROBLEMS_PER_SERVER + 1;
-    problems.splice(MAX_PROBLEMS_PER_SERVER - 1, count, `${server}: skipped ${count} more skills`);
-  }
-  return { entries: [...entries.values()], problems };
+  return result();
+}
+
+/** Names a skill that may be invalid. An invalid name isn't shown, as it can hold anything. */
+function describeSkill(value: unknown): string {
+  const name = isRecord(value) && isRecord(value.frontmatter) ? value.frontmatter.name : undefined;
+  return typeof name === "string" && /^[a-z0-9-]{1,64}$/.test(name) ? `"${name}"` : "a skill";
 }
 
 /** Settles like the promise, or rejects when the signal is aborted. For work that may not stop by itself. */
@@ -228,9 +279,4 @@ async function untilAborted<T>(signal: AbortSignal, promise: Promise<T>): Promis
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
-}
-
-/** Returns the keys of all skill folders whose paths are in a text. */
-export function findKeys(text: string): string[] {
-  return [...new Set([...text.matchAll(KEY_IN_PATH)].map(([, key]) => key))];
 }

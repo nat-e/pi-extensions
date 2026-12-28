@@ -89,6 +89,8 @@ describe("parseEntry", () => {
       "skill://skill",
       "skill/SKILL.md",
       "skill://a\nb/skill/SKILL.md",
+      "skill://skill/skill.md",
+      `skill://${"a".repeat(2048)}/skill/SKILL.md`,
       "skill://`x`/skill/SKILL.md",
     ]) {
       assert.throws(() => parseEntry({ ...entry("skill"), uri }), /its URI is invalid/, uri);
@@ -99,6 +101,8 @@ describe("parseEntry", () => {
         /no description/,
       );
     }
+    const long = { name: "skill", description: "x", metadata: "x".repeat(64 * 1024) };
+    assert.throws(() => parseEntry({ ...entry("skill"), frontmatter: long }), /frontmatter is too long/);
     for (const value of [null, "skill", [], {}]) assert.throws(() => parseEntry(value));
   });
 });
@@ -117,6 +121,7 @@ describe("readInstructions", () => {
 
   it("refuses what isn't text or YAML", () => {
     assert.throws(() => read("---\n: [\n---\n"), /can't be read/);
+    assert.throws(() => read("---\na: &a\n  self: *a\n---\n"), /can't be read/);
     assert.throws(() => readInstructions(listed, Buffer.from([0xff, 0xfe])), /can't be read/);
   });
 });

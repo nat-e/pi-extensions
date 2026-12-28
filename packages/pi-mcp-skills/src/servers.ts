@@ -1,8 +1,8 @@
-import { exec } from "node:child_process";
+import { type ChildProcess, type ExecException, exec, execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, getShellConfig } from "@earendil-works/pi-coding-agent";
 import {
   isMcpServerOverride,
   type McpHttpServerConfig,
@@ -43,7 +43,8 @@ const COMMAND_TIMEOUT_MS = 10_000;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The fields of a server that a project may change without defining the server itself. */
 const OVERRIDE_FIELDS = new Set(["enabled", "exposure", "toolExposure"]);
-const ENVIRONMENT_REFERENCE = /\$(?:([$!])|\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const VARIABLE_REFERENCE = /\$(?:([$!])|\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
 
 /**
  * Returns the enabled servers, by the rules of Pi's own MCP support. Leaves out invalid ones without a word, as Pi
@@ -134,8 +135,9 @@ export async function resolveValues(
 
 function expandVariables(value: string): string | undefined {
   let isComplete = true;
-  const expanded = value.replace(ENVIRONMENT_REFERENCE, (_match, escaped, braced, bare) => {
+  const expanded = value.replace(VARIABLE_REFERENCE, (match, escaped, braced, bare) => {
     if (escaped) return escaped;
+    if (braced !== undefined && !VARIABLE.test(braced)) return match;
     const variable = process.env[braced ?? bare];
     if (!variable) isComplete = false;
     return variable ?? "";
@@ -145,9 +147,27 @@ function expandVariables(value: string): string | undefined {
 
 function runCommand(command: string, signal: AbortSignal): Promise<string | undefined> {
   return new Promise((resolve) => {
-    const child = exec(command, { timeout: COMMAND_TIMEOUT_MS, signal }, (error, stdout) => {
+    const options = { timeout: COMMAND_TIMEOUT_MS, signal, encoding: "utf8", windowsHide: true } as const;
+    const onEnd = (error: ExecException | null, stdout: string) => {
       resolve(error ? undefined : stdout.trim() || undefined);
-    });
-    child.stdin?.end();
+    };
+    startCommand(command, options, onEnd).stdin?.end();
   });
+}
+
+/** Starts a command in the shell that Pi uses for these: Bash on Windows if there is one, else the system's own. */
+function startCommand(
+  command: string,
+  options: { timeout: number; signal: AbortSignal; encoding: "utf8"; windowsHide: boolean },
+  onEnd: (error: ExecException | null, stdout: string) => void,
+): ChildProcess {
+  if (process.platform === "win32") {
+    try {
+      const { shell, args, commandTransport = "argv" } = getShellConfig();
+      if (commandTransport === "argv") return execFile(shell, [...args, command], options, onEnd);
+    } catch {
+      // There is no Bash.
+    }
+  }
+  return exec(command, options, onEnd);
 }

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   type ExtensionAPI,
   type ExtensionContext,
@@ -13,8 +14,20 @@ interface SharedCatalog {
   catalog: SkillCatalog;
   /** Settles when the skills are listed. */
   discovery: Promise<void>;
+  /** The number of sessions that use it. */
+  userCount: number;
   /** What the servers of the session depend on besides Pi's own configuration. */
   scope: string;
+}
+
+/** One session's use of a catalog. */
+interface Membership {
+  catalog: SkillCatalog;
+  discovery: Promise<void>;
+  /** Whether the catalog was made for this session, not for its parent. */
+  isOwn: boolean;
+  /** Ends the use, and all that the catalog does if this was the last. */
+  leave: () => Promise<void>;
 }
 
 // Pi evaluates the extension once per session, so module variables aren't shared: the catalogs live on globalThis,
@@ -30,44 +43,44 @@ function sharedCatalogs(): Map<string, SharedCatalog> {
 }
 
 export default function mcpSkills(pi: ExtensionAPI): void {
-  let catalog: SkillCatalog | undefined;
-  let leave: (() => Promise<void>) | undefined;
+  let membership: Membership | undefined;
 
   pi.on("resources_discover", async (event, ctx) => {
-    if (isMcpDisabled(pi)) return;
     const joined = joinCatalog(pi, ctx, event.cwd);
-    catalog = joined.catalog;
-    leave = joined.leave;
+    membership = joined;
     await joined.discovery;
-    if (joined.isOwn && catalog.problems.length > 0) {
-      ctx.ui.notify(`Some skills of MCP servers are missing:\n  ${catalog.problems.join("\n  ")}`, "warning");
+    // Pi's context can't be used once the session has ended.
+    if (membership !== joined) return;
+    const { problems, skillFiles } = joined.catalog;
+    if (joined.isOwn && problems.length > 0) {
+      ctx.ui.notify(`Some skills of MCP servers are missing:\n  ${problems.join("\n  ")}`, "warning");
     }
-    return { skillPaths: catalog.skillFiles };
+    return { skillPaths: skillFiles };
   });
 
   pi.on("session_shutdown", async () => {
-    await leave?.();
+    const left = membership;
+    membership = undefined;
+    await left?.leave();
   });
 
   // Runs before Pi replaces the command with the content of the SKILL.md. Must not throw, as Pi would then go on
   // with the placeholder.
   pi.on("input", async ({ text }, ctx) => {
-    if (!catalog || !text.startsWith(SKILL_COMMAND)) return;
+    if (!membership || !text.startsWith(SKILL_COMMAND)) return;
+    const { catalog } = membership;
     const [command] = text.split(" ", 1);
     const name = command.slice(SKILL_COMMAND.length);
     const folder = catalog.find(name);
+    const listed = pi.getCommands().find(({ source, name }) => source === "skill" && `/${name}` === command);
     // Pi keeps the user's own skill if both have the same name.
-    const listed = pi
-      .getCommands()
-      .find((candidate) => candidate.source === "skill" && `/${candidate.name}` === command);
-    if (!folder || listed?.sourceInfo.path !== folder.skillFile) return;
+    if (!folder || !listed?.sourceInfo.path.includes(folder.key)) return;
 
     ctx.ui.setStatus(STATUS_KEY, `Loading ${name}…`);
     try {
       const loaded = await catalog.load(name, ctx.signal);
-      if (loaded.isNewer)
-        return { action: "transform", text: expandCommand(loaded, text.slice(command.length).trim()) };
-      return;
+      if (!loaded.isNewer) return;
+      return { action: "transform", text: expandCommand(loaded, text.slice(command.length).trim()) };
     } catch (error) {
       const message = describeError(error);
       if (ctx.hasUI) {
@@ -86,29 +99,30 @@ export default function mcpSkills(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    const reason = await prepareToolCall(catalog, event, ctx.signal);
+    const reason = membership && (await prepareToolCall(membership.catalog, event, ctx.cwd, ctx.signal));
     return reason === undefined ? undefined : { block: true, reason };
   });
 }
 
-/** Whether the user turned MCP off, for this run or in their settings. */
-function isMcpDisabled(pi: ExtensionAPI): boolean {
-  return process.argv.includes("--no-mcp") || (pi.getSettings().extensions ?? []).includes("-builtin:mcp");
+/**
+ * Whether Pi itself connects to MCP servers in this session. The user can turn that off, for a run or in the settings,
+ * or replace it with another extension.
+ */
+function hasBuiltInMcp(pi: ExtensionAPI): boolean {
+  return pi.getCommands().some(({ source, sourceInfo }) => source === "extension" && sourceInfo.path === "builtin:mcp");
 }
 
 /**
  * Lists the skills of the session's servers. A subagent in the same process uses what its parent session listed, which
  * takes no time and doesn't start local servers again.
  */
-function joinCatalog(
-  pi: ExtensionAPI,
-  ctx: ExtensionContext,
-  cwd: string,
-): Omit<SharedCatalog, "scope"> & { isOwn: boolean; leave: () => Promise<void> } {
+function joinCatalog(pi: ExtensionAPI, ctx: ExtensionContext, cwd: string): Membership {
   const registry = sharedCatalogs();
   const id = ctx.sessionManager.getSessionId();
+  // The user can set this to a relative path.
+  const agentDir = resolve(getAgentDir());
   const projectTrusted = ctx.isProjectTrusted();
-  const scope = JSON.stringify([getAgentDir(), cwd, projectTrusted]);
+  const scope = JSON.stringify([agentDir, cwd, projectTrusted]);
   // A fork's parentSession is a file path, which never matches a session ID.
   const parentId = ctx.sessionManager.getHeader()?.parentSession;
   const inherited = parentId === undefined ? undefined : registry.get(parentId);
@@ -116,14 +130,16 @@ function joinCatalog(
 
   let shared = inherited;
   if (!shared || isOwn) {
+    // A subagent often runs without Pi's own MCP support, even if its parent has it.
+    const isEnabled = inherited !== undefined || hasBuiltInMcp(pi);
+    const servers = isEnabled ? readServers({ agentDir, cwd, projectTrusted, registered: pi.getMcpServers() }) : [];
     const { modelRegistry } = ctx;
-    const agentDir = getAgentDir();
-    const servers = readServers({ agentDir, cwd, projectTrusted, registered: pi.getMcpServers() });
     const providerToken = (provider: string) => modelRegistry.getApiKeyForProvider(provider);
     const catalog = new SkillCatalog({ agentDir, cwd, providerToken });
-    shared = { catalog, discovery: catalog.discover(servers), scope };
+    shared = { catalog, discovery: catalog.discover(servers), userCount: 0, scope };
   }
   const joined = shared;
+  joined.userCount++;
   registry.set(id, joined);
   return {
     catalog: joined.catalog,
@@ -132,7 +148,8 @@ function joinCatalog(
     async leave() {
       // A resumed subagent may already have entered again under the same ID.
       if (registry.get(id) === joined) registry.delete(id);
-      if (isOwn) await joined.catalog.close();
+      joined.userCount--;
+      if (joined.userCount === 0) await joined.catalog.close();
     },
   };
 }

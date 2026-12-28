@@ -89,6 +89,8 @@ describe("resolveValues", () => {
       "$TEST_VALUE.": "value.",
       "$$TEST_VALUE $! ${1}": "$TEST_VALUE ! ${1}",
       "costs $5": "costs $5",
+      "${a-$TEST_VALUE}": "${a-$TEST_VALUE}",
+      "${TEST_VALUE": "${TEST_VALUE",
       "!echo Bearer $TEST_VALUE": "Bearer value",
     };
     for (const [value, expected] of Object.entries(cases)) {

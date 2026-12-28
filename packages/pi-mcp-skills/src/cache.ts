@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { chmod, link, mkdir, readdir, readFile, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
+  fileSystemKey,
   isListedContent,
   readInstructions,
   renderFrontmatter,
@@ -47,10 +49,22 @@ export class SkillCache {
 
   /** Returns the folder for a version of a skill, which may not exist yet. */
   folder(server: string, name: string, entry: SkillEntry): SkillFolder {
-    const content = [FORMAT_VERSION, server, name, entry.uri, renderFrontmatter(name, entry), entry.files];
+    const content = [FORMAT_VERSION, server, name, entry];
     const key = createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16);
     const path = join(this.root, server, key, name);
     return { server, name, entry, key, path, skillFile: join(path, SKILL_FILE) };
+  }
+
+  /** Returns the names that lead from the root of all skills to an absolute path, or undefined for one elsewhere. */
+  locate(path: string): string[] | undefined {
+    const inside = relative(fileSystemKey(this.root), fileSystemKey(path));
+    if (inside === "") return [];
+    return inside.startsWith("..") || isAbsolute(inside) ? undefined : inside.split(sep);
+  }
+
+  /** Whether a folder with this key exists, from this or another session. */
+  hasFolder(server: string, key: string): boolean {
+    return existsSync(join(this.root, server, key));
   }
 
   /** Whether the server had skills in the last days. */
@@ -60,15 +74,12 @@ export class SkillCache {
 
   /** Makes sure that Pi can list a skill: with its real SKILL.md if that was loaded before, or with a placeholder. */
   async prepare(folder: SkillFolder): Promise<void> {
-    await saving(async () => {
-      await mkdir(folder.path, { recursive: true, mode: 0o700 });
-      await markUsed(folder);
-    });
+    await openFolder(folder);
     const placeholder = renderPlaceholder(folder);
+    // Another session may load the skill right now, so this must not replace a file that wasn't there before.
     const current = await readOptional(folder.skillFile);
     if (current === undefined) {
-      // Another session may load the skill right now. "wx" fails if the file exists by now.
-      await writeFile(folder.skillFile, placeholder, { flag: "wx", mode: 0o600 }).catch(() => undefined);
+      await this.write(folder, SKILL_FILE, placeholder, { keepExisting: true });
       return;
     }
     const text = current.toString();
@@ -84,11 +95,7 @@ export class SkillCache {
    */
   async load(folder: SkillFolder, download: (file: SkillFile) => Promise<Buffer>): Promise<string> {
     const { entry } = folder;
-    await saving(async () => {
-      await mkdir(folder.path, { recursive: true, mode: 0o700 });
-      await markUsed(folder);
-    });
-
+    await openFolder(folder);
     const obtain = async (file: SkillFile, path: string): Promise<Buffer> => {
       const saved = await readOptional(join(dirname(folder.path), path));
       if (saved && isListedContent(file, saved)) return saved;
@@ -120,15 +127,17 @@ export class SkillCache {
       const serverPath = join(this.root, server);
       for (const key of await listFolder(serverPath)) {
         const path = join(serverPath, key);
-        const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
-        if (Date.now() - mtimeMs < MAX_AGE_MS) continue;
+        if (!(await isUnused(path))) continue;
         // Renamed first, so that no session finds a folder that is half deleted.
         const trash = join(serverPath, `.trash-${randomUUID()}`);
-        const isOwn = await rename(path, trash).then(
-          () => true,
-          () => false,
-        );
-        if (isOwn) await rm(trash, { recursive: true, force: true }).catch(() => undefined);
+        try {
+          await rename(path, trash);
+          // Another session may have begun to use it since. If that already has a new folder, this one can go.
+          if (!(await isUnused(trash))) await rename(trash, path);
+        } catch {
+          // It's gone, or another session has replaced it.
+        }
+        await rm(trash, { recursive: true, force: true }).catch(() => undefined);
       }
       // Fails unless it's empty.
       await rmdir(serverPath).catch(() => undefined);
@@ -136,7 +145,12 @@ export class SkillCache {
   }
 
   /** Writes a file in one step, so that no other session reads a part of it. */
-  private async write(folder: SkillFolder, path: string, content: string | Buffer): Promise<void> {
+  private async write(
+    folder: SkillFolder,
+    path: string,
+    content: string | Buffer,
+    { keepExisting = false } = {},
+  ): Promise<void> {
     const target = join(folder.path, path);
     const temporary = join(dirname(folder.path), `.write-${randomUUID()}`);
     await saving(async () => {
@@ -145,7 +159,8 @@ export class SkillCache {
         await writeFile(temporary, content, { flag: "wx", mode: 0o600 });
         // MCP doesn't tell which files are programs.
         if (content.slice(0, 2).toString() === "#!") await chmod(temporary, 0o700);
-        await rename(temporary, target);
+        if (keepExisting) await linkUnlessExists(temporary, target);
+        else await rename(temporary, target);
       } finally {
         await rm(temporary, { force: true });
       }
@@ -161,10 +176,31 @@ async function saving(action: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Keeps a skill from being pruned for another week. */
-async function markUsed({ path }: SkillFolder): Promise<void> {
-  const now = new Date();
-  await utimes(dirname(path), now, now);
+/** Creates the folder if needed, and keeps it from being pruned for another week. */
+async function openFolder({ path }: SkillFolder): Promise<void> {
+  const open = async () => {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    const now = new Date();
+    await utimes(dirname(path), now, now);
+  };
+  // Fails if another session prunes the old folder at the same moment.
+  await saving(() => open().catch(open));
+}
+
+async function isUnused(path: string): Promise<boolean> {
+  const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
+  return Date.now() - mtimeMs >= MAX_AGE_MS;
+}
+
+/** Gives a file a second path in one step. Does nothing if there already is a file at that path. */
+async function linkUnlessExists(path: string, target: string): Promise<void> {
+  try {
+    await link(path, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+    // Some file systems have no links.
+    await writeFile(target, await readFile(path), { flag: "wx", mode: 0o600 });
+  }
 }
 
 async function readOptional(path: string): Promise<Buffer | undefined> {

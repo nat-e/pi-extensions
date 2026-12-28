@@ -25,7 +25,7 @@ export interface SkillOptions {
   body?: string;
   /** More frontmatter, as JSON values. */
   frontmatter?: Record<string, unknown>;
-  /** Supporting files by path. */
+  /** Supporting files by path, as it is in the URI. */
   files?: Record<string, string | Buffer>;
   /** What comes before the name in the URI, such as `acme/billing/`. */
   prefix?: string;

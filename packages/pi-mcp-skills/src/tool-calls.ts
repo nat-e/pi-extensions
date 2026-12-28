@@ -1,65 +1,120 @@
-import { posix } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SkillFolder } from "./cache.ts";
-import { findKeys, type SkillCatalog } from "./catalog.ts";
-import { isRecord, SKILL_FILE } from "./entry.ts";
+import type { SkillCatalog } from "./catalog.ts";
+import { fileSystemKey, isRecord, SKILL_FILE } from "./entry.ts";
 import { describeError } from "./errors.ts";
+import { expandHome } from "./servers.ts";
 
+interface ToolCall {
+  toolName: string;
+  input: Record<string, unknown>;
+}
+
+/** Pi's tools that show what is at their `path`. */
+const FILE_TOOLS = new Set(["read", "grep", "find", "ls"]);
 /** Tools that write a path without showing what is at it. */
 const WRITING_TOOLS = new Set(["write", "edit"]);
+const MAX_SHOWN_PATHS = 50;
 
 /**
- * Loads the skills whose files a tool is about to use, and points its input to the newer version of a skill that has
- * changed. This covers all tools, as the model can open a file with `bash` too.
+ * Loads the skills whose files a tool is about to use, and points its input to the checked files. This covers all
+ * tools, as the model can open a file with `bash` too.
  *
- * @param catalog The skills of the session, or undefined if it has none.
+ * @param cwd The folder that relative paths start from.
  * @returns Why the tool must not run, or undefined if it can.
  */
 export async function prepareToolCall(
-  catalog: SkillCatalog | undefined,
-  { toolName, input }: { toolName: string; input: Record<string, unknown> },
+  catalog: SkillCatalog,
+  call: ToolCall,
+  cwd: string,
   signal: AbortSignal | undefined,
 ): Promise<string | undefined> {
-  if (WRITING_TOOLS.has(toolName)) return undefined;
+  if (WRITING_TOOLS.has(call.toolName)) return undefined;
+  try {
+    return FILE_TOOLS.has(call.toolName)
+      ? await prepareFileTool(catalog, call, cwd, signal)
+      : await prepareOtherTool(catalog, call, signal);
+  } catch (error) {
+    return describeError(error);
+  }
+}
+
+async function prepareFileTool(
+  catalog: SkillCatalog,
+  { toolName, input }: ToolCall,
+  cwd: string,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> {
+  const location = catalog.locate(resolveToolPath(typeof input.path === "string" ? input.path : ".", cwd));
+  if (!location) return undefined;
+  const [server, key, ...inside] = location;
+  const listed = key === undefined ? undefined : catalog.findByKey(key);
+  if (!listed) {
+    return toolName === "read" || key !== undefined
+      ? describeUnknown(catalog, inside[0])
+      : `This folder holds the skills of ${server ? "an MCP server" : "MCP servers"}, which may not be loaded. Use the folder of one skill instead.`;
+  }
+
+  const { folder } = await catalog.load(listed.name, signal);
+  if (toolName !== "read") {
+    input.path = join(folder.path, "..", ...inside);
+    return undefined;
+  }
+  const [name, ...path] = inside;
+  const wanted = fileSystemKey(path.join("/"));
+  const file = folder.entry.files.find((candidate) => fileSystemKey(candidate.path) === wanted);
+  if (name === undefined || fileSystemKey(name) !== folder.name || !file) return describeUnlisted(folder);
+  input.path = join(folder.path, file.path);
+  return undefined;
+}
+
+async function prepareOtherTool(
+  catalog: SkillCatalog,
+  { input }: ToolCall,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> {
   const texts: string[] = [];
   mapTexts(input, (text) => {
     texts.push(text);
     return text;
   });
-
-  for (const key of findKeys(texts.join("\n"))) {
-    const folder = catalog?.findByKey(key);
-    if (!catalog || !folder) return describeUnknown(catalog, texts.join("\n"), key);
-    try {
-      const loaded = await catalog.load(folder.name, signal);
-      if (loaded.folder.key !== key) mapTexts(input, (text) => text.replaceAll(key, loaded.folder.key));
-      if (toolName === "read" && typeof input.path === "string") {
-        const problem = checkPath(loaded.folder, input.path);
-        if (problem) return problem;
-      }
-    } catch (error) {
-      return describeError(error);
-    }
+  const { known, unknown } = catalog.findKeys(texts.join("\n"));
+  if (unknown) return describeUnknown(catalog, unknown.name);
+  for (const { key, name } of known) {
+    const { folder } = await catalog.load(name, signal);
+    if (folder.key !== key) mapTexts(input, (text) => text.replaceAll(key, folder.key));
   }
   return undefined;
 }
 
+/** Returns the absolute path that Pi's file tools would open. */
+function resolveToolPath(path: string, cwd: string): string {
+  const plain = path.replace(/^@/, "");
+  if (!plain.startsWith("file://")) return resolve(cwd, expandHome(plain));
+  try {
+    return fileURLToPath(plain);
+  } catch {
+    // The tool refuses it too.
+    return resolve(cwd, plain);
+  }
+}
+
 /** A path from another session, whose content can't be checked here. */
-function describeUnknown(catalog: SkillCatalog | undefined, text: string, key: string): string {
-  const name = new RegExp(`${key}[\\\\/]+([a-z0-9-]+)`).exec(text)?.[1];
-  const folder = name === undefined ? undefined : catalog?.find(name);
+function describeUnknown(catalog: SkillCatalog, name: string | undefined): string {
+  const folder = name === undefined ? undefined : catalog.find(name);
   return folder
     ? `The skill "${folder.name}" has changed since. Read ${folder.skillFile} instead.`
     : "This skill of an MCP server isn't available in this session. The user can run /reload to list the skills again.";
 }
 
-/** Returns why a file must not be read as part of a skill, or undefined if the server listed it. */
-function checkPath({ key, name, entry }: SkillFolder, path: string): string | undefined {
-  const inside = path.slice(path.indexOf(key) + key.length).replaceAll("\\", "/");
-  const relative = posix.relative(`/${name}`, posix.normalize(`/${inside}`));
-  if (entry.files.some((file) => file.path === relative)) return undefined;
-  const paths = entry.files.map((file) => file.path).filter((file) => file !== SKILL_FILE);
-  const known = paths.length > 0 ? `Its supporting files are: ${paths.slice(0, 50).join(", ")}` : "It has only that";
-  return `The skill "${name}" has no such file besides its ${SKILL_FILE}. ${known}.`;
+function describeUnlisted({ name, entry }: SkillFolder): string {
+  const paths = entry.files.map(({ path }) => path).filter((path) => path !== SKILL_FILE);
+  const shown = paths.slice(0, MAX_SHOWN_PATHS).join(", ");
+  const others = paths.length > MAX_SHOWN_PATHS ? ` and ${paths.length - MAX_SHOWN_PATHS} more` : "";
+  const files =
+    paths.length > 0 ? `Its files are ${SKILL_FILE}, ${shown}${others}.` : `Its only file is ${SKILL_FILE}.`;
+  return `The skill "${name}" has no such file. ${files}`;
 }
 
 /** Replaces every text in a value, in place. */

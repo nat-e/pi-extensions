@@ -32,11 +32,13 @@ export const MAX_SKILL_BYTES = 16 * 1024 * 1024;
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
 const MAX_PATH_LENGTH = 512;
+const MAX_URI_LENGTH = 2048;
+const MAX_FRONTMATTER_LENGTH = 64 * 1024;
 const MAX_SEGMENT_BYTES = 255;
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const SKILL_URI = /^[a-z][a-z0-9+.-]*:\/\/([^\s\p{Cc}\p{Bidi_Control}"'`<>\\?#]+)\/SKILL\.md$/iu;
+const SKILL_URI = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^\s\p{Cc}\p{Bidi_Control}"'`<>\\?#]+)\/SKILL\.md$/u;
 // Characters that Windows doesn't allow or reads as something else, and those that hide or reorder text.
 const UNSAFE_CHARACTERS = /[\\:*?"<>|\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
@@ -53,9 +55,10 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseEntry(raw: unknown): SkillEntry {
   if (!isRecord(raw) || typeof raw.uri !== "string") throw new SkillError("it has no URI");
   const { uri, frontmatter, resources } = raw;
-  const skillPath = SKILL_URI.exec(uri)?.[1];
+  const skillPath = uri.length <= MAX_URI_LENGTH ? SKILL_URI.exec(uri)?.[1] : undefined;
   if (!skillPath) throw new SkillError("its URI is invalid");
   if (!isRecord(frontmatter)) throw new SkillError("it has no frontmatter");
+  if (JSON.stringify(frontmatter).length > MAX_FRONTMATTER_LENGTH) throw new SkillError("its frontmatter is too long");
   const { name, description } = frontmatter;
   if (typeof name !== "string" || name.length > MAX_NAME_LENGTH || !NAME.test(name)) {
     throw new SkillError("its name is invalid");
@@ -127,7 +130,8 @@ function decodePath(encoded: string): string | undefined {
   return isSafe ? path : undefined;
 }
 
-function fileSystemKey(path: string): string {
+/** What a path is to a file system that ignores case and Unicode composition. */
+export function fileSystemKey(path: string): string {
   return path.normalize("NFC").toLowerCase();
 }
 
@@ -142,16 +146,20 @@ export function isListedContent(file: SkillFile, bytes: Uint8Array): boolean {
  * @throws {MismatchError} If its frontmatter isn't the one that the server listed.
  */
 export function readInstructions(entry: SkillEntry, source: Uint8Array): string {
-  let parsed: { frontmatter: unknown; body: string };
+  let frontmatter: unknown;
+  let body: string;
   try {
-    parsed = parseFrontmatter(new TextDecoder("utf-8", { fatal: true }).decode(source));
+    const parsed = parseFrontmatter(new TextDecoder("utf-8", { fatal: true }).decode(source));
+    // Fails if YAML aliases make it circular.
+    frontmatter = asJson(parsed.frontmatter);
+    body = parsed.body;
   } catch {
     throw new MismatchError(`its ${SKILL_FILE} can't be read`);
   }
-  if (!isDeepStrictEqual(asJson(parsed.frontmatter), asJson(entry.frontmatter))) {
+  if (!isDeepStrictEqual(frontmatter, asJson(entry.frontmatter))) {
     throw new MismatchError(`the frontmatter of its ${SKILL_FILE} isn't the one the server listed`);
   }
-  return parsed.body;
+  return body;
 }
 
 function asJson(value: unknown): unknown {

@@ -55,7 +55,8 @@ interface SessionOptions {
   registered?: { name: string; config: unknown }[];
   /** Names of the user's own skills, which Pi prefers. */
   ownSkills?: string[];
-  settings?: Record<string, unknown>;
+  /** Whether Pi's own MCP support is on. It is by default. */
+  hasBuiltInMcp?: boolean;
 }
 
 /** A session running its own instance of the extension, with the parts of Pi that the extension uses. */
@@ -72,13 +73,14 @@ export class Session {
 
   constructor(options: SessionOptions) {
     this.options = options;
-    const { folders, hasUI = true, trusted = true } = options;
+    const { folders, hasUI = true, trusted = true, hasBuiltInMcp = options.parent === undefined } = options;
     const pi = {
       on: (event: string, handler: Handler) => this.handlers.set(event, handler),
       getMcpServers: () => options.registered ?? [],
-      getSettings: () => options.settings ?? {},
-      getCommands: () =>
-        [...this.skills].map(([name, path]) => ({ name: `skill:${name}`, source: "skill", sourceInfo: { path } })),
+      getCommands: () => [
+        ...(hasBuiltInMcp ? [{ name: "mcp", source: "extension", sourceInfo: { path: "builtin:mcp" } }] : []),
+        ...[...this.skills].map(([name, path]) => ({ name: `skill:${name}`, source: "skill", sourceInfo: { path } })),
+      ],
     };
     extension(pi as unknown as ExtensionAPI);
     this.ctx = {
@@ -149,8 +151,10 @@ export class Session {
   async callTool(
     toolName: string,
     input: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<{ input: Record<string, unknown>; blocked?: string }> {
-    const result = (await this.emit({ type: "tool_call", toolName, input })) as { reason?: string } | undefined;
+    const ctx = { ...this.ctx, signal };
+    const result = (await this.emit({ type: "tool_call", toolName, input }, ctx)) as { reason?: string } | undefined;
     return { input, blocked: result?.reason };
   }
 
@@ -166,8 +170,8 @@ export class Session {
     return path ? parseFrontmatter(readFileSync(path, "utf8")).body : sent;
   }
 
-  private async emit(event: { type: string; [field: string]: unknown }): Promise<unknown> {
-    return this.handlers.get(event.type)?.(event, this.ctx);
+  private async emit(event: { type: string; [field: string]: unknown }, ctx = this.ctx): Promise<unknown> {
+    return this.handlers.get(event.type)?.(event, ctx);
   }
 }
 

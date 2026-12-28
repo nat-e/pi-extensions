@@ -1,11 +1,7 @@
 import { resolve } from "node:path";
-import {
-  type ExtensionAPI,
-  type ExtensionContext,
-  getAgentDir,
-  stripFrontmatter,
-} from "@earendil-works/pi-coding-agent";
-import { type LoadedSkill, SkillCatalog } from "./catalog.ts";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { SkillCatalog } from "./catalog.ts";
+import { SKILL_FILE } from "./entry.ts";
 import { describeError } from "./errors.ts";
 import { readServers } from "./servers.ts";
 import { prepareToolCall } from "./tool-calls.ts";
@@ -70,16 +66,14 @@ export default function mcpSkills(pi: ExtensionAPI): void {
     const { catalog } = membership;
     const [command] = text.split(" ", 1);
     const name = command.slice(SKILL_COMMAND.length);
-    const folder = catalog.find(name);
     const listed = pi.getCommands().find(({ source, name }) => source === "skill" && `/${name}` === command);
     // Pi keeps the user's own skill if both have the same name.
-    if (!folder || !listed?.sourceInfo.path.includes(folder.key)) return;
+    if (!catalog.has(name) || listed?.sourceInfo.path !== catalog.path(name, SKILL_FILE)) return;
 
     ctx.ui.setStatus(STATUS_KEY, `Loading ${name}…`);
     try {
-      const loaded = await catalog.load(name, ctx.signal);
-      if (!loaded.isNewer) return;
-      return { action: "transform", text: expandCommand(loaded, text.slice(command.length).trim()) };
+      await catalog.load(name, ctx.signal);
+      return;
     } catch (error) {
       const message = describeError(error);
       if (ctx.hasUI) {
@@ -134,7 +128,7 @@ function joinCatalog(pi: ExtensionAPI, ctx: ExtensionContext, cwd: string): Memb
     const servers = isEnabled ? readServers({ agentDir, cwd, projectTrusted, registered: pi.getMcpServers() }) : [];
     const { modelRegistry } = ctx;
     const providerToken = (provider: string) => modelRegistry.getApiKeyForProvider(provider);
-    const catalog = new SkillCatalog({ agentDir, cwd, providerToken }, servers);
+    const catalog = new SkillCatalog({ agentDir, cwd, sessionId: id, providerToken }, servers);
     shared = { catalog, isEnabled, userCount: 0, scope };
   }
   const joined = shared;
@@ -150,12 +144,4 @@ function joinCatalog(pi: ExtensionAPI, ctx: ExtensionContext, cwd: string): Memb
       if (joined.userCount === 0) await joined.catalog.close();
     },
   };
-}
-
-/** Returns what Pi makes of a skill's command. Pi itself can only do that for the version it lists. */
-function expandCommand({ folder, text }: LoadedSkill, request: string): string {
-  const { name, path, skillFile } = folder;
-  const instructions = stripFrontmatter(text).trim();
-  const block = `<skill name="${name}" location="${skillFile}">\nReferences are relative to ${path}.\n\n${instructions}\n</skill>`;
-  return request === "" ? block : `${block}\n\n${request}`;
 }

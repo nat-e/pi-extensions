@@ -86,6 +86,8 @@ Adding an MCP server lets it write to your model's context. With this extension,
 
 ## Files
 
-Skills are stored in `~/.pi/agent/mcp-skills/<server>/<version>/<name>/`, readable only by you. Sessions that have the same version of a skill share it. Another version gets another folder, so sessions never change each other's files. Saved files are checked again each time a tool uses them. Skills that no session has used for a week are deleted.
+Each session keeps its skills in its own folder, `~/.pi/agent/mcp-skills/<session>/<server>/<name>/`, readable only by you. Its subagents share it. Sessions never use or change each other's files. Saved files are checked again each time a tool uses them.
+
+The folder is deleted when the session ends, so don't keep your own files in it. If you resume the session, the skills download again when they're used. Folders that a crash left behind are deleted after 30 days.
 
 `pi --no-mcp`, or turning off Pi's built-in MCP support, turns this extension off too.

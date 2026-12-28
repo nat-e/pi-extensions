@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach } from "node:test";
 import { type ExtensionAPI, type ExtensionContext, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import extension from "../src/index.ts";
@@ -52,6 +52,8 @@ interface SessionOptions {
   hasUI?: boolean;
   trusted?: boolean;
   parent?: string;
+  /** The ID of a session to resume. */
+  id?: string;
   /** What `pi.getMcpServers()` returns. */
   registered?: ServerSources["registered"];
   /** Names of the user's own skills, which Pi prefers. */
@@ -62,7 +64,7 @@ interface SessionOptions {
 
 /** A session running its own instance of the extension, with the parts of Pi that the extension uses. */
 export class Session {
-  readonly id = randomUUID();
+  readonly id: string;
   readonly notifications: string[] = [];
   /** The text put back in the editor. */
   editorText: string | undefined;
@@ -74,6 +76,7 @@ export class Session {
 
   constructor(options: SessionOptions) {
     this.options = options;
+    this.id = options.id ?? randomUUID();
     const { folders, hasUI = true, trusted = true, hasBuiltInMcp = options.parent === undefined } = options;
     const pi = {
       on: (event: string, handler: Handler) => this.handlers.set(event, handler),
@@ -123,7 +126,7 @@ export class Session {
   }
 
   subagent(): Promise<Session> {
-    return Session.start({ ...this.options, parent: this.id });
+    return Session.start({ ...this.options, id: undefined, parent: this.id });
   }
 
   async end(): Promise<void> {
@@ -174,9 +177,4 @@ export class Session {
   private async emit(event: { type: string; [field: string]: unknown }, ctx = this.ctx): Promise<unknown> {
     return this.handlers.get(event.type)?.(event, ctx);
   }
-}
-
-/** Returns the key in the path of a listed skill, which stands for its version. */
-export function keyOf(path: string): string {
-  return basename(dirname(dirname(path)));
 }

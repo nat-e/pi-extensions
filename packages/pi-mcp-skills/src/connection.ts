@@ -15,6 +15,7 @@ import {
   StreamableHttpTransport,
 } from "@earendil-works/pi-mcp";
 import packageJson from "../package.json" with { type: "json" };
+import { untilAborted } from "./abort.ts";
 import { MAX_SKILL_BYTES } from "./entry.ts";
 import { MismatchError, SkillError } from "./errors.ts";
 import { expandHome } from "./paths.ts";
@@ -197,7 +198,7 @@ export class Connector {
     signal: AbortSignal,
     savedToken?: string,
   ): Promise<McpTransport> {
-    const token = provider === undefined ? savedToken : await this.pi.providerToken(provider);
+    const token = provider === undefined ? savedToken : await untilAborted(signal, this.pi.providerToken(provider));
     return new StreamableHttpTransport({
       url: config.url,
       headers: await resolveValues(config.headers, signal),

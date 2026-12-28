@@ -372,7 +372,9 @@ describe("skills of MCP servers", () => {
 
     it("asks for the skill again once, and uses its new version", async () => {
       const session = await start();
+      await session.send("/skill:linear-triage");
       server.skills = [makeSkill("triage", { body: "Version two.", files: { "new.md": "new" } })];
+      writeFileSync(session.path("linear-triage"), "tampered");
 
       assert.match((await session.send("/skill:linear-triage")) ?? "", /Version two/);
       assert.deepEqual(await session.read(session.path("linear-triage", "new.md")), { text: "new" });

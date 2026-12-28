@@ -1,83 +1,121 @@
 import { join } from "node:path";
 import { untilAborted } from "./abort.ts";
-import { type CachedSkill, type CacheLocation, SkillCache } from "./cache.ts";
+import { type CachedSkill, SkillCache } from "./cache.ts";
 import { Connector, type PiEnvironment, type SkillConnection } from "./connection.ts";
-import { parseEntry, SKILL_FILE, type SkillEntry } from "./entry.ts";
+import { describeEntry, parseEntry, SKILL_FILE, type SkillEntry } from "./entry.ts";
 import { describeError, MismatchError, SkillError } from "./errors.ts";
 import { assignNames, type ServedSkill } from "./names.ts";
+import { pathKey } from "./paths.ts";
 import type { Server } from "./servers.ts";
-import { isRecord } from "./values.ts";
 
 /** A skill that Pi lists. */
 interface CatalogSkill extends CachedSkill {
-  source: Server;
-  /** Settles when the last load that was asked for has ended. */
+  /** The skill as its server listed it last. */
+  entry: SkillEntry;
+  readonly source: Server;
+  /** The loads that were asked for so far. Settles when they have ended. */
   queue: Promise<unknown>;
 }
 
 interface Listing {
   server: Server;
   entries: SkillEntry[];
-  /** What the user should know, each on one line. */
+  /** Notices for the user, each on one line. */
   problems: string[];
 }
 
-/** Pi's terminal takes no input until the skills are listed. */
+// Pi's terminal takes no input until the skills are listed.
 const LIST_TIMEOUT_MS = 5_000;
 const LOAD_TIMEOUT_MS = 120_000;
 const MAX_SKILLS_PER_SERVER = 100;
 const MAX_PROBLEMS_PER_SERVER = 5;
+const MAX_SHOWN_PATHS = 50;
+const NOT_AVAILABLE =
+  "This skill of an MCP server isn't available in this session. The user can run /reload to list the skills again.";
 
 /** The skills that the user's MCP servers had when a session started. Its subagents share it. */
 export class SkillCatalog {
-  /** What the user should know about servers whose skills are missing. */
+  /** Notices for the user about servers whose skills are missing. */
   readonly problems: string[] = [];
-  /** Settles when the skills are listed, after little more than 5 seconds at most. Never rejects. */
+  /** The listing of the skills. Settles after little more than 5 seconds at most. Never rejects. */
   readonly ready: Promise<void>;
   private readonly cache: SkillCache;
   private readonly connector: Connector;
   private readonly skills = new Map<string, CatalogSkill>();
-  /** Aborted by `close`. */
+  /** The controller that `close` aborts. */
   private readonly closing = new AbortController();
-  private pruning: Promise<void> | undefined;
+  private pruning?: Promise<void>;
 
-  /** Starts to list the skills of all servers at once, without downloading them. */
-  constructor(pi: PiEnvironment & { sessionId: string }, servers: readonly Server[]) {
-    this.cache = new SkillCache(pi.agentDir, pi.sessionId);
+  /**
+   * Starts to list the skills of all servers at once, without downloading them.
+   *
+   * @param folderId The ID that the name of the folder for the skills is made from.
+   */
+  constructor(pi: PiEnvironment, folderId: string, servers: readonly Server[]) {
+    this.cache = new SkillCache(pi.agentDir, folderId);
     this.connector = new Connector(pi);
     this.ready = this.listAll(servers);
   }
 
   /** The SKILL.md files for Pi to list. */
   get skillFiles(): string[] {
-    return [...this.skills.keys()].sort().map((name) => this.path(name, SKILL_FILE));
+    return [...this.skills.values()].map((skill) => this.path(skill, SKILL_FILE)).sort();
   }
 
-  /** Whether this has a skill with this name in Pi. */
-  has(name: string): boolean {
-    return this.skills.has(name);
+  /** Returns the SKILL.md of the skill with this name in Pi, or undefined if there is none. */
+  skillFile(name: string): string | undefined {
+    const skill = this.skills.get(name);
+    return skill && this.path(skill, SKILL_FILE);
   }
 
-  /** Returns the path of a file in the folder of a skill. */
-  path(name: string, file: string): string {
-    return join(this.cache.folder(this.get(name)), file);
+  /**
+   * Loads the skill that a path belongs to.
+   *
+   * @param path An absolute path, also one of an earlier session, as in the history of a fork.
+   * @returns The path of the checked file in this session, or undefined for a path that has nothing to do with skills.
+   * @throws {SkillError} If it isn't a file that the server listed, nor a folder with such files where that is allowed.
+   */
+  async loadPath(
+    path: string,
+    { allowFolder, signal }: { allowFolder: boolean; signal?: AbortSignal },
+  ): Promise<string | undefined> {
+    const location = this.cache.locate(path);
+    if (!location) return undefined;
+    const { name, file } = location;
+    if (name === undefined) {
+      throw new SkillError(
+        "This folder holds skills of MCP servers that may not be loaded. Use the folder of one skill instead.",
+      );
+    }
+    const skill = this.skills.get(name);
+    if (!skill) throw new SkillError(NOT_AVAILABLE);
+
+    await this.load(name, signal);
+    const paths = skill.entry.files.map((listed) => listed.path);
+    const listedPath = findListedPath(paths, file, allowFolder);
+    if (listedPath === undefined) {
+      const shown = paths.slice(0, MAX_SHOWN_PATHS).join(", ");
+      const others = paths.length > MAX_SHOWN_PATHS ? ` and ${paths.length - MAX_SHOWN_PATHS} more` : "";
+      throw new SkillError(`The skill "${name}" has no such file. It has: ${shown}${others}.`);
+    }
+    return this.path(skill, listedPath);
   }
 
-  /** The paths in a skill's folder that the server listed, SKILL.md first. */
-  listedPaths(name: string): string[] {
-    return this.get(name).entry.files.map(({ path }) => path);
-  }
-
-  /** Says which part of the cache an absolute path without links leads to, or undefined for a path elsewhere. */
-  locate(path: string): CacheLocation | undefined {
-    return this.cache.locate(path);
-  }
-
-  /** Returns the names of the skills whose files a text may refer to, and whether it names those of another session. */
-  findInText(text: string): { names: string[]; hasOther: boolean } {
+  /**
+   * Loads the skills whose files a text may refer to, such as a command.
+   *
+   * @throws {SkillError} If that fails, or if the text refers to files of another session, which can't be checked here.
+   */
+  async loadMentioned(text: string, signal?: AbortSignal): Promise<void> {
     const { hasOwn, hasOther } = this.cache.findSessions(text);
+    if (!hasOwn && !hasOther) return;
     const words = new Set(text.toLowerCase().match(/[a-z0-9-]+/g));
-    return { names: hasOwn || hasOther ? [...this.skills.keys()].filter((name) => words.has(name)) : [], hasOther };
+    const names = [...this.skills.keys()].filter((name) => words.has(name));
+    if (hasOther) {
+      const paths = names.map((name) => this.skillFile(name)).join(" or ");
+      throw new SkillError(paths ? `This path is from another session. Read ${paths} instead.` : NOT_AVAILABLE);
+    }
+    for (const name of names) await this.load(name, signal);
   }
 
   /**
@@ -86,7 +124,8 @@ export class SkillCatalog {
    * @throws {SkillError} If that fails, with a message for the user and the model.
    */
   async load(name: string, signal?: AbortSignal): Promise<void> {
-    const skill = this.get(name);
+    const skill = this.skills.get(name);
+    if (!skill) throw new SkillError(NOT_AVAILABLE);
     const timeout = AbortSignal.timeout(LOAD_TIMEOUT_MS);
     const ended = AbortSignal.any([this.closing.signal, timeout, ...(signal ? [signal] : [])]);
     const previous = skill.queue;
@@ -110,15 +149,15 @@ export class SkillCatalog {
     await Promise.all([this.connector.settle(), this.pruning, this.cache.clear()]);
   }
 
-  private get(name: string): CatalogSkill {
-    const skill = this.skills.get(name);
-    if (!skill) throw new SkillError(`There is no skill "${name}".`);
-    return skill;
+  private path(skill: CatalogSkill, file: string): string {
+    return join(this.cache.folder(skill), file);
   }
 
   private async listAll(servers: readonly Server[]): Promise<void> {
     const listings = await Promise.all(servers.map((server) => this.list(server)));
     if (this.closing.signal.aborted) return;
+    // A crash can leave skills that are no longer listed.
+    await this.cache.clear();
     const served = listings.flatMap(({ server, entries }) => entries.map((entry) => ({ server, entry })));
     const names = assignNames(served.map(({ server, entry }): ServedSkill => ({ server: server.name, entry })));
     this.problems.push(...listings.flatMap(({ problems }) => problems));
@@ -190,42 +229,46 @@ export class SkillCatalog {
 /** Checks the entries of a server page by page, up to the limit. Keeps nothing of the invalid ones but the reason. */
 async function readList(
   server: string,
-  pages: AsyncGenerator<unknown[], boolean>,
+  pages: AsyncIterable<{ skills: unknown[]; hasMore: boolean }>,
 ): Promise<{ entries: SkillEntry[]; problems: string[] }> {
   const entries = new Map<string, SkillEntry>();
   const problems: string[] = [];
   let skippedCount = 0;
-  let page = await pages.next();
-  while (!page.done) {
-    for (const value of page.value) {
+  let isComplete = true;
+  for await (const { skills, hasMore } of pages) {
+    isComplete = !hasMore;
+    for (const value of skills) {
+      if (entries.size === MAX_SKILLS_PER_SERVER) {
+        isComplete = false;
+        break;
+      }
       try {
         const entry = parseEntry(value);
         if (entries.has(entry.uri)) throw new SkillError("the server listed it twice");
         entries.set(entry.uri, entry);
-        // One more shows that there are too many.
-        if (entries.size > MAX_SKILLS_PER_SERVER) break;
       } catch (error) {
         skippedCount++;
         if (problems.length < MAX_PROBLEMS_PER_SERVER) {
-          problems.push(`${server}: skipped ${describeSkill(value)}: ${describeError(error)}`);
+          problems.push(`${server}: skipped ${describeEntry(value)}: ${describeError(error)}`);
         }
       }
     }
-    if (entries.size > MAX_SKILLS_PER_SERVER) break;
-    page = await pages.next();
+    if (entries.size === MAX_SKILLS_PER_SERVER) break;
   }
 
   if (skippedCount > problems.length) {
     problems.push(`${server}: skipped ${skippedCount - problems.length} more skills`);
   }
-  const available = [...entries.values()].slice(0, MAX_SKILLS_PER_SERVER);
-  const isComplete = page.done && page.value && available.length === entries.size;
-  if (!isComplete) problems.push(`${server}: only its first ${available.length} skills are available`);
-  return { entries: available, problems };
+  if (!isComplete) problems.push(`${server}: only its first ${entries.size} skills are available`);
+  return { entries: [...entries.values()], problems };
 }
 
-/** Names a skill that may be invalid. An invalid name isn't shown, as it can hold anything. */
-function describeSkill(value: unknown): string {
-  const name = isRecord(value) && isRecord(value.frontmatter) ? value.frontmatter.name : undefined;
-  return typeof name === "string" && /^[a-z0-9-]{1,64}$/.test(name) ? `"${name}"` : "a skill";
+/** Returns a path of a file, or of a folder with files, as the server writes it. */
+function findListedPath(paths: string[], path: string, allowFolder: boolean): string | undefined {
+  const wanted = pathKey(path);
+  const file = paths.find((candidate) => pathKey(candidate) === wanted);
+  if (file !== undefined || !allowFolder) return file;
+  if (path === "") return "";
+  const inside = paths.find((candidate) => pathKey(candidate).startsWith(`${wanted}/`));
+  return inside?.split("/").slice(0, path.split("/").length).join("/");
 }

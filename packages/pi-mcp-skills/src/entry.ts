@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { MismatchError, SkillError } from "./errors.ts";
-import { fileSystemKey } from "./paths.ts";
+import { pathKey } from "./paths.ts";
 import { isRecord } from "./values.ts";
 
 /** A file of a skill, as its server lists it. */
@@ -27,9 +27,11 @@ export interface SkillEntry {
   files: SkillFile[];
 }
 
+/** The name of the file with a skill's instructions. */
 export const SKILL_FILE = "SKILL.md";
-/** The limits every host must support: https://github.com/modelcontextprotocol/ext-skills */
+// The two limits that every host must support: https://github.com/modelcontextprotocol/ext-skills
 const MAX_FILES = 512;
+/** The largest size of all files of a skill together. */
 export const MAX_SKILL_BYTES = 16 * 1024 * 1024;
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
@@ -69,17 +71,23 @@ export function parseEntry(raw: unknown): SkillEntry {
   return { uri, skillPath, name, frontmatter, files: parseFiles(uri, resources) };
 }
 
+/** Names a skill whose entry is invalid. An invalid name isn't shown, as it can hold anything. */
+export function describeEntry(raw: unknown): string {
+  const name = isRecord(raw) && isRecord(raw.frontmatter) ? raw.frontmatter.name : undefined;
+  return typeof name === "string" && name.length <= MAX_NAME_LENGTH && NAME.test(name) ? `"${name}"` : "a skill";
+}
+
 function parseFiles(skillUri: string, resources: unknown): SkillFile[] {
   if (!Array.isArray(resources)) throw new SkillError("it has no list of files");
   if (resources.length > MAX_FILES) throw new SkillError(`it has more than ${MAX_FILES} files`);
   const rootUri = skillUri.slice(0, -SKILL_FILE.length);
   const files = resources.map((resource) => parseFile(rootUri, resource));
 
-  // Some file systems ignore case or Unicode composition, so names that differ only in those would share a file.
-  const keys = new Set(files.map(({ path }) => fileSystemKey(path)));
+  // Names that differ only in case, for example, would share a file on some systems.
+  const keys = new Set(files.map(({ path }) => pathKey(path)));
   if (keys.size < files.length) throw new SkillError("two of its files have the same path");
   for (const { path } of files) {
-    const segments = fileSystemKey(path).split("/");
+    const segments = pathKey(path).split("/");
     for (let count = 1; count < segments.length; count++) {
       if (keys.has(segments.slice(0, count).join("/"))) throw new SkillError("one of its files is also a folder");
     }
@@ -159,7 +167,7 @@ function asJson(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value));
 }
 
-/** The lines of frontmatter for Pi's copy of a skill. Fields that could grant permissions are left out. */
+/** Returns the frontmatter for Pi's copy of a skill. Fields that could grant permissions are left out. */
 export function renderFrontmatter(name: string, { frontmatter }: SkillEntry): string {
   const lines = [`name: ${name}`, `description: ${quote(frontmatter.description)}`];
   for (const field of ["license", "compatibility"]) {
@@ -169,19 +177,22 @@ export function renderFrontmatter(name: string, { frontmatter }: SkillEntry): st
   return `---\n${lines.join("\n")}\n---\n`;
 }
 
-/** A text as a YAML string on one line. JSON strings are YAML too. */
+/** Returns a text as a YAML string on one line. JSON strings are YAML too. */
 function quote(value: unknown): string {
   return JSON.stringify(cleanLine(String(value)));
 }
 
-/** A text on one line of limited length, without characters that hide or reorder parts of it. */
+/** Returns a text on one line of limited length, without characters that hide or reorder parts of it. */
 function cleanLine(text: string): string {
-  return text
-    .toWellFormed()
-    .replace(/\p{Bidi_Control}/gu, "")
-    .replace(/[\p{Cc}\s]+/gu, " ")
-    .trim()
-    .slice(0, MAX_DESCRIPTION_LENGTH)
-    .replace(/[\uD800-\uDBFF]$/, "")
-    .trimEnd();
+  return (
+    text
+      .toWellFormed()
+      .replace(/\p{Bidi_Control}/gu, "")
+      .replace(/[\p{Cc}\s]+/gu, " ")
+      .trim()
+      .slice(0, MAX_DESCRIPTION_LENGTH)
+      // The first half of a character that was cut in two
+      .replace(/[\uD800-\uDBFF]$/, "")
+      .trimEnd()
+  );
 }

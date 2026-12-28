@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Among them the narrow space that macOS puts before AM and PM in the names of screenshots.
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 /** Replaces `~` at the start of a path with the home directory. */
@@ -12,12 +13,15 @@ export function expandHome(path: string): string {
   return isInHome ? join(homedir(), path.slice(2)) : path;
 }
 
-/** What a path is to a file system that ignores case and Unicode composition. */
-export function fileSystemKey(path: string): string {
-  return path.normalize("NFC").toLowerCase();
+/**
+ * Returns a form that is the same for all spellings of a path that may open the same file: file systems can ignore case
+ * and Unicode composition, and Pi's file tools also try plain spaces and apostrophes for special ones, or the reverse.
+ */
+export function pathKey(path: string): string {
+  return path.normalize("NFC").replace(UNICODE_SPACES, " ").replaceAll("\u2019", "'").toLowerCase();
 }
 
-/** Returns the absolute path that Pi's file tools would open, with links resolved. */
+/** Returns the absolute path that a path given to one of Pi's file tools stands for. */
 export function resolveToolPath(path: string, cwd: string): string {
   let plain = path.replace(/^@/, "");
   if (process.platform === "win32") {
@@ -31,7 +35,7 @@ export function resolveToolPath(path: string, cwd: string): string {
       // The tool refuses it too.
     }
   }
-  return resolveLinks(resolve(cwd, expandHome(plain.replace(UNICODE_SPACES, " "))));
+  return resolve(cwd, expandHome(plain));
 }
 
 /** Resolves the links in an absolute path, as far as it exists. */

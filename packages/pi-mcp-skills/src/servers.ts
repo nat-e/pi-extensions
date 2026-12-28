@@ -17,6 +17,7 @@ import {
 import { SkillError } from "./errors.ts";
 import { isRecord } from "./values.ts";
 
+/** A server at a URL. */
 export interface HttpServer {
   kind: "http";
   name: string;
@@ -25,6 +26,7 @@ export interface HttpServer {
   provider?: string;
 }
 
+/** A local server, which is started for each connection. */
 export interface StdioServer {
   kind: "stdio";
   name: string;
@@ -34,6 +36,7 @@ export interface StdioServer {
 /** A server that the user set up in Pi. */
 export type Server = HttpServer | StdioServer;
 
+/** The places that servers are configured in. */
 export interface ServerSources {
   agentDir: string;
   cwd: string;
@@ -43,6 +46,7 @@ export interface ServerSources {
   registered: readonly Pick<RegisteredMcpServer, "name" | "config">[];
 }
 
+const BYTE_ORDER_MARK = /^\uFEFF/;
 const COMMAND_TIMEOUT_MS = 10_000;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The fields of a server that a project may change without defining the server itself. */
@@ -75,16 +79,16 @@ export function readServers({ agentDir, cwd, projectTrusted, registered }: Serve
     }
   }
 
-  const configured = new Set([...servers.keys()].map(mcpNamespace));
+  const configured = new Set([...servers.keys()].map((name) => mcpNamespace(name)));
   for (const { name, config } of registered) {
     if (!configured.has(mcpNamespace(name))) addServer(servers, parseServer(name, config));
   }
   return [...servers.values()].filter(({ config }) => config.enabled !== false);
 }
 
-function readConfigFile(path: string): [string, unknown][] {
+function readConfigFile(path: string): Array<[string, unknown]> {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(BYTE_ORDER_MARK, ""));
     return isRecord(parsed) && isRecord(parsed.mcpServers) ? Object.entries(parsed.mcpServers) : [];
   } catch {
     return [];
@@ -158,6 +162,8 @@ function runCommand(command: string, signal: AbortSignal): Promise<string | unde
     const args = commandTransport === "argv" ? [...shell.args, command] : shell.args;
     const env = commandTransport === "env" ? { ...process.env, [SHELL_COMMAND_ENV_VAR]: command } : process.env;
     const child = execFile(shell.shell, args, { ...options, env }, onEnd);
+    // The shell can end before it has read the command, which `onEnd` reports.
+    child.stdin?.on("error", () => {});
     child.stdin?.end(commandTransport === "stdin" ? command : undefined);
   });
 }

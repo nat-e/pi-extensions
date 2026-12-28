@@ -38,6 +38,7 @@ export function useFolders(): Folders {
   return folders;
 }
 
+/** Writes a value to a file as JSON. */
 export function writeJson(path: string, value: unknown): void {
   writeFileSync(path, JSON.stringify(value));
 }
@@ -67,7 +68,7 @@ export class Session {
   readonly id: string;
   readonly notifications: string[] = [];
   /** The text put back in the editor. */
-  editorText: string | undefined;
+  editorText?: string;
   /** The SKILL.md files that Pi lists, by the name of the skill. */
   skills = new Map<string, string>();
   private readonly options: SessionOptions;
@@ -86,6 +87,7 @@ export class Session {
         ...[...this.skills].map(([name, path]) => ({ name: `skill:${name}`, source: "skill", sourceInfo: { path } })),
       ],
     };
+    // The extension uses only these parts of the API and, below, of the context.
     extension(pi as unknown as ExtensionAPI);
     this.ctx = {
       cwd: folders.project,
@@ -131,6 +133,12 @@ export class Session {
 
   async end(): Promise<void> {
     await this.emit({ type: "session_shutdown", reason: "quit" });
+  }
+
+  /** Ends the session like a crash of its process: nothing is told, and only the files are left. */
+  crash(): void {
+    const registry = Reflect.get(globalThis, Symbol.for("@nat-e/pi-mcp-skills/catalogs/v1")) as Map<string, unknown>;
+    registry.delete(this.id);
   }
 
   /** The names of all listed skills. */

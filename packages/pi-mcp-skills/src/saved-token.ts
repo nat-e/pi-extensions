@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
-import { isRecord } from "./values.ts";
+import { errorCode, isRecord } from "./values.ts";
 
 /**
- * What Pi has saved for a server:
+ * The state of the access token that Pi saved for a server:
  * - "valid": an access token that can be sent.
  * - "stale": one that Pi has yet to renew, or to move from the format of older versions.
  * - "none": nothing, as the user hasn't signed in or the server needs no sign-in.
@@ -52,7 +52,7 @@ async function readSavedToken({ agentDir, name, url, signal }: SavedTokenOptions
   try {
     states = await readJson(join(agentDir, "mcp-auth.json"), signal);
   } catch (error) {
-    return { kind: (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown" };
+    return { kind: errorCode(error) === "ENOENT" ? "none" : "unknown" };
   }
   if (!isRecord(states)) return { kind: "unknown" };
 

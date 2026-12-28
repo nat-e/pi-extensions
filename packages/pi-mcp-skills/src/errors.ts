@@ -5,7 +5,7 @@ export class SkillError extends Error {
   override readonly name: string = "SkillError";
 }
 
-/** What a server sent isn't what it listed. Its listing may be out of date. */
+/** A difference between what a server sent and what it listed. The listing may be out of date. */
 export class MismatchError extends SkillError {
   override readonly name = "MismatchError";
 }

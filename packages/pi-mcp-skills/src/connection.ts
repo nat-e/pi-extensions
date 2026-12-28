@@ -1,6 +1,7 @@
 import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  type BlobResourceContents,
   JSON_RPC_ERROR_CODES,
   McpAuthRequiredError,
   McpClient,
@@ -25,14 +26,14 @@ import { isRecord } from "./values.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const DEFAULT_TIMEOUT_SECONDS = 60;
-/** Enough for the largest file of a skill as Base64, or as JSON text with escapes. */
+// Enough for the largest file of a skill as Base64, or as JSON text with escapes.
 const MAX_MESSAGE_BYTES = 2 * MAX_SKILL_BYTES;
 const MAX_LIST_PAGES = 100;
 const MAX_REDIRECTS = 5;
 const SIGN_IN = "Sign in with /mcp, then run /reload";
 const EXPIRED = `its sign-in has expired. ${SIGN_IN}`;
 
-/** What connecting to a server needs from Pi. */
+/** The parts of Pi that a connection to a server needs. */
 export interface PiEnvironment {
   agentDir: string;
   cwd: string;
@@ -56,21 +57,17 @@ export class SkillConnection {
     return isRecord(extensions) && isRecord(extensions[SKILLS_EXTENSION]);
   }
 
-  /**
-   * Yields the entries as the server sent them, unchecked, page by page.
-   *
-   * @returns Whether these were all pages.
-   */
-  async *list(): AsyncGenerator<unknown[], boolean> {
+  /** Yields the entries as the server sent them, unchecked, page by page, and whether there are more. */
+  async *list(): AsyncGenerator<{ skills: unknown[]; hasMore: boolean }> {
     let cursor: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
       const { skills, nextCursor } = await this.listPage(cursor === undefined ? {} : { cursor });
       if (!Array.isArray(skills)) throw new SkillError("the server sent an invalid list of skills");
-      yield skills;
-      if (typeof nextCursor !== "string" || nextCursor === "" || nextCursor === cursor) return true;
+      const hasMore = typeof nextCursor === "string" && nextCursor !== "" && nextCursor !== cursor;
+      yield { skills, hasMore };
+      if (!hasMore) return;
       cursor = nextCursor;
     }
-    return false;
   }
 
   private async listPage(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -102,7 +99,9 @@ export class SkillConnection {
       const { contents } = await this.client.readResource(uri, { signal: this.signal });
       const [content] = contents;
       if (!content) throw new MismatchError("the server sent no content for one of its files");
-      return "text" in content ? Buffer.from(content.text) : Buffer.from(content.blob, "base64");
+      // Some servers send both fields, with null for the one that the file doesn't have.
+      const isText = "text" in content && typeof content.text === "string";
+      return isText ? Buffer.from(content.text) : Buffer.from((content as BlobResourceContents).blob, "base64");
     } catch (error) {
       if (isUnknownUri(error)) throw new MismatchError("the server no longer has one of its files");
       throw error;
@@ -121,7 +120,7 @@ function isUnknownUri(error: unknown): boolean {
   return error instanceof McpError && (error.code === JSON_RPC_ERROR_CODES.invalidParams || error.code === -32002);
 }
 
-/** Opens connections to servers next to those of Pi, which doesn't share its own. */
+/** A source of connections to servers, next to those of Pi, which doesn't share its own. */
 export class Connector {
   private readonly pi: PiEnvironment;
   /** Connections that are closing in the background. */
@@ -174,7 +173,7 @@ export class Connector {
     const { command, args, cwd = ".", env, protocol } = server.config;
     const options = {
       command: expandHome(command),
-      args: args?.map(expandHome),
+      args: args?.map((arg) => expandHome(arg)),
       cwd: resolve(this.pi.cwd, expandHome(cwd)),
       env: await resolveValues(env, signal),
       stderr: "pipe" as const,
@@ -227,7 +226,9 @@ export class Connector {
       roots: [{ uri: pathToFileURL(cwd).href, name: basename(cwd) }],
     });
     // Closing is the only way to stop a client that is still connecting.
-    const close = () => this.close(client);
+    const close = () => {
+      this.close(client);
+    };
     signal.throwIfAborted();
     signal.addEventListener("abort", close, { once: true });
     try {
@@ -243,7 +244,9 @@ export class Connector {
     const closed = client
       .close()
       .catch(() => undefined)
-      .finally(() => this.closing.delete(closed));
+      .finally(() => {
+        this.closing.delete(closed);
+      });
     this.closing.add(closed);
   }
 }

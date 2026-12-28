@@ -11,15 +11,14 @@ import {
   type SkillFile,
 } from "./entry.ts";
 import { MismatchError, SkillError } from "./errors.ts";
-import { fileSystemKey, resolveLinks } from "./paths.ts";
+import { pathKey, resolveLinks } from "./paths.ts";
+import { errorCode } from "./values.ts";
 
 /** A skill in the folder of a session: `mcp-skills/<session>/<server>/<name>/`. */
 export interface CachedSkill {
-  server: string;
-  name: string;
-  entry: SkillEntry;
-  /** The text of the SKILL.md that Pi reads, once the skill was loaded. */
-  text?: string;
+  readonly server: string;
+  readonly name: string;
+  readonly entry: SkillEntry;
 }
 
 /** The part of the cache that a path leads to, in the folder of this or another session. */
@@ -35,7 +34,7 @@ const CACHE_FOLDER = "mcp-skills";
 /** The folder with an empty file for each server that had skills when it was last asked. */
 const SERVERS_FOLDER = "servers";
 const SESSION_PATH = new RegExp(`${CACHE_FOLDER}[\\\\/]+(?:\\.[\\\\/]+)*([0-9a-f]{16})(?![0-9a-f])`, "gi");
-/** A session deletes its folder when it ends, so only those of sessions that crashed get this old. */
+// A session deletes its folder when it ends, so only those of sessions that crashed get this old.
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const PARALLEL_DOWNLOADS = 8;
 
@@ -44,10 +43,13 @@ export class SkillCache {
   private readonly root: string;
   /** The name of the session's folder, which stays the same when the session is resumed. */
   private readonly sessionKey: string;
+  /** The text of the SKILL.md of each loaded skill, by name. */
+  private readonly loadedTexts = new Map<string, string>();
 
-  constructor(agentDir: string, sessionId: string) {
+  /** @param folderId The ID that the name of the session's folder is made from. */
+  constructor(agentDir: string, folderId: string) {
     this.root = join(agentDir, CACHE_FOLDER);
-    this.sessionKey = createHash("sha256").update(sessionId).digest("hex").slice(0, 16);
+    this.sessionKey = createHash("sha256").update(folderId).digest("hex").slice(0, 16);
   }
 
   /** Returns the path of a skill's folder. */
@@ -57,16 +59,16 @@ export class SkillCache {
 
   /** Replaces all that is in a skill's folder with a placeholder that Pi can list. */
   async reset(skill: CachedSkill): Promise<void> {
-    skill.text = undefined;
+    this.loadedTexts.delete(skill.name);
     await saving(() => rm(this.folder(skill), { recursive: true, force: true }));
     await this.write(join(this.folder(skill), SKILL_FILE), renderPlaceholder(skill));
   }
 
   /** Whether the skill was loaded and its files are still those that the server listed. */
   async isLoaded(skill: CachedSkill): Promise<boolean> {
-    const { text, entry } = skill;
+    const text = this.loadedTexts.get(skill.name);
     if (text === undefined) return false;
-    const [, ...supporting] = entry.files;
+    const [, ...supporting] = skill.entry.files;
     const saved = await readOptional(join(this.folder(skill), SKILL_FILE));
     if (saved?.toString() !== text) return false;
     const checks = await Promise.all(supporting.map((file) => this.hasFile(skill, file)));
@@ -102,25 +104,26 @@ export class SkillCache {
     };
     // Waits for all, so that none writes to the folder after this has failed.
     const results = await Promise.allSettled(Array.from({ length: PARALLEL_DOWNLOADS }, downloadPending));
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
 
     // Comes last, so that a skill never looks loaded while a file is missing.
     await this.write(join(this.folder(skill), SKILL_FILE), text);
-    skill.text = text;
+    this.loadedTexts.set(skill.name, text);
   }
 
-  /** Says which part of the cache an absolute path without links leads to, or undefined for a path elsewhere. */
+  /** Returns the part of the cache that an absolute path leads to, or undefined for a path elsewhere. */
   locate(path: string): CacheLocation | undefined {
     const root = resolveLinks(this.root).split(sep);
-    const segments = path.split(sep);
-    if (!root.every((segment, index) => fileSystemKey(segment) === fileSystemKey(segments[index] ?? ""))) {
+    const segments = resolveLinks(path).split(sep);
+    if (!root.every((segment, index) => pathKey(segment) === pathKey(segments[index] ?? ""))) {
       return undefined;
     }
     const [_session, _server, name, ...file] = segments.slice(root.length);
-    return { name: name && fileSystemKey(name), file: file.join("/") };
+    return { name: name && pathKey(name), file: file.join("/") };
   }
 
-  /** Whether a text names the folder of this session, or that of another session that exists. */
+  /** Finds out whether a text names the folder of this session, or that of another session that exists. */
   findSessions(text: string): { hasOwn: boolean; hasOther: boolean } {
     const keys = [...text.matchAll(SESSION_PATH)].map(([, key]) => key.toLowerCase());
     return {
@@ -148,7 +151,7 @@ export class SkillCache {
     await utimes(join(this.root, this.sessionKey), now, now).catch(() => undefined);
   }
 
-  /** Deletes the session's folder. */
+  /** Deletes the session's folder, which can also be left from before a crash. */
   async clear(): Promise<void> {
     await rm(join(this.root, this.sessionKey), { recursive: true, force: true }).catch(() => undefined);
   }
@@ -189,7 +192,7 @@ async function saving(action: () => Promise<void>): Promise<void> {
   try {
     await action();
   } catch (error) {
-    throw new SkillError(`its files can't be saved (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
+    throw new SkillError(`its files can't be saved (${errorCode(error) ?? "unknown error"})`);
   }
 }
 

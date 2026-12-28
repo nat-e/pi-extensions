@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -226,6 +226,22 @@ describe("skills of MCP servers", () => {
       }
     });
 
+    it("finds files whose paths have special spaces and apostrophes, also when those are typed as plain ones", async () => {
+      folders.agent = join(folders.agent, "Jane\u3000O\u2019Brien");
+      mkdirSync(folders.agent);
+      process.env.PI_CODING_AGENT_DIR = folders.agent;
+      configure(folders.agent, { linear: { url: server.url } });
+      const name = "at 9.41\u202FAM.md";
+      server.skills = [makeSkill("triage", { files: { [encodeURIComponent(name)]: "morning" } })];
+
+      for (const isPlain of [false, true]) {
+        const session = await start();
+        const path = session.path("linear-triage", name);
+        const plainPath = path.replace("\u3000", " ").replace("\u2019", "'").replace("\u202F", " ");
+        assert.deepEqual(await session.read(isPlain ? plainPath : path), { text: "morning" });
+      }
+    });
+
     it("lets search tools into the folder of a skill, but not into that of all skills", async () => {
       const session = await start();
       const folder = dirname(session.path("linear-triage"));
@@ -385,7 +401,7 @@ describe("skills of MCP servers", () => {
     });
 
     it("blocks a file with the wrong size", async () => {
-      for (const file of server.skills[0].entry.resources as { uri: string; size: number }[]) {
+      for (const file of server.skills[0].entry.resources as Array<{ uri: string; size: number }>) {
         if (file.uri === uri) file.size++;
       }
       await expectBlocked();
@@ -465,6 +481,17 @@ describe("skills of MCP servers", () => {
       assert.match(blocked ?? "", new RegExp(`from another session. Read ${third.path("linear-triage")} instead`));
     });
 
+    it("are gone when a crashed session is resumed without them", async () => {
+      const crashed = await start();
+      await crashed.send("/skill:linear-triage");
+      const path = crashed.path("linear-triage");
+      crashed.crash();
+      configure(folders.agent, {});
+      await start({ id: crashed.id });
+
+      assert.equal(existsSync(path), false);
+    });
+
     it("have the same path when a session is resumed", async () => {
       const first = await start();
       const path = first.path("linear-triage");
@@ -513,6 +540,19 @@ describe("skills of MCP servers", () => {
       assert.equal(server.count("initialize"), connections);
       await child.end();
       assert.match((await parent.send("/skill:linear-triage")) ?? "", /Read `references/);
+    });
+
+    it("keep their files when their parent reloads", async () => {
+      const parent = await start();
+      const child = await parent.subagent();
+      await child.send("/skill:linear-triage");
+      await parent.end();
+      const reloaded = await start({ id: parent.id });
+      assert.match(readFileSync(child.path("linear-triage"), "utf8"), /Read `references/);
+      await child.end();
+
+      assert.equal(existsSync(child.path("linear-triage")), false);
+      assert.match((await reloaded.send("/skill:linear-triage")) ?? "", /Read `references/);
     });
 
     it("don't connect in another folder either when MCP is off", async () => {

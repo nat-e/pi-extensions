@@ -1,18 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { SkillCatalog } from "./catalog.ts";
-import { SKILL_FILE } from "./entry.ts";
 import { describeError } from "./errors.ts";
 import { readServers } from "./servers.ts";
 import { prepareToolCall } from "./tool-calls.ts";
 
 interface SharedCatalog {
   catalog: SkillCatalog;
+  /** The ID that the folder of its skills is named after. The session's own, if no other catalog uses that. */
+  folderId: string;
   /** Whether MCP is on in the session it was made for, which applies to its subagents too. */
   isEnabled: boolean;
   /** The number of sessions that use it. */
   userCount: number;
-  /** What the servers of the session depend on besides Pi's own configuration. */
+  /** The settings that the servers of the session depend on besides Pi's own configuration. */
   scope: string;
 }
 
@@ -68,7 +70,8 @@ export default function mcpSkills(pi: ExtensionAPI): void {
     const name = command.slice(SKILL_COMMAND.length);
     const listed = pi.getCommands().find(({ source, name }) => source === "skill" && `/${name}` === command);
     // Pi keeps the user's own skill if both have the same name.
-    if (!catalog.has(name) || listed?.sourceInfo.path !== catalog.path(name, SKILL_FILE)) return;
+    const skillFile = catalog.skillFile(name);
+    if (skillFile === undefined || listed?.sourceInfo.path !== skillFile) return;
 
     ctx.ui.setStatus(STATUS_KEY, `Loading ${name}…`);
     try {
@@ -125,11 +128,14 @@ function joinCatalog(pi: ExtensionAPI, ctx: ExtensionContext, cwd: string): Memb
   if (!shared || isOwn) {
     // A subagent often runs without Pi's own MCP support, even if its parent has it.
     const isEnabled = inherited?.isEnabled ?? hasBuiltInMcp(pi);
+    // After a reload, subagents can still use the files that this session had before.
+    const isTaken = [...registry.values()].some((other) => other.folderId === id);
+    const folderId = isTaken ? randomUUID() : id;
     const servers = isEnabled ? readServers({ agentDir, cwd, projectTrusted, registered: pi.getMcpServers() }) : [];
     const { modelRegistry } = ctx;
     const providerToken = (provider: string) => modelRegistry.getApiKeyForProvider(provider);
-    const catalog = new SkillCatalog({ agentDir, cwd, sessionId: id, providerToken }, servers);
-    shared = { catalog, isEnabled, userCount: 0, scope };
+    const catalog = new SkillCatalog({ agentDir, cwd, providerToken }, folderId, servers);
+    shared = { catalog, folderId, isEnabled, userCount: 0, scope };
   }
   const joined = shared;
   joined.userCount++;

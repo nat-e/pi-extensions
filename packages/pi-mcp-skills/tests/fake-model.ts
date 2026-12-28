@@ -5,7 +5,7 @@ import { parseSkillBlock } from "@earendil-works/pi-coding-agent";
 
 interface Message {
   role: string;
-  content: string | { type: string; text?: string }[] | null;
+  content: string | Array<{ type: string; text?: string }> | null;
 }
 
 /**

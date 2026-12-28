@@ -17,6 +17,7 @@ export interface FakeSkill {
   files: Record<string, string | Buffer>;
 }
 
+/** The parts of a skill, which all have a default. */
 export interface SkillOptions {
   description?: string;
   /** Instructions in the SKILL.md. */
@@ -41,7 +42,7 @@ export function makeSkill(name: string, options: SkillOptions = {}): FakeSkill {
 }
 
 /** Returns the `resources` of an entry. */
-export function describeFiles(files: FakeSkill["files"]): { uri: string; digest: string; size: number }[] {
+function describeFiles(files: FakeSkill["files"]): Array<{ uri: string; digest: string; size: number }> {
   return Object.entries(files).map(([uri, content]) => ({
     uri,
     digest: `sha256:${createHash("sha256").update(content).digest("hex")}`,
@@ -49,7 +50,8 @@ export function describeFiles(files: FakeSkill["files"]): { uri: string; digest:
   }));
 }
 
-interface Message {
+/** A request, or a notification if it has no ID. */
+export interface Message {
   id?: number;
   method: string;
   params?: { uri?: string; cursor?: string };
@@ -136,7 +138,8 @@ export class FakeMcp {
         const content = this.skills.map(({ files }) => files[uri]).find((file) => file !== undefined);
         if (content === undefined)
           return { error: { code: JSON_RPC_ERROR_CODES.invalidParams, message: "No such resource" } };
-        const body = typeof content === "string" ? { text: content } : { blob: content.toString("base64") };
+        // Like servers whose language writes missing fields as null.
+        const body = typeof content === "string" ? { text: content } : { text: null, blob: content.toString("base64") };
         return { result: { contents: [{ uri, ...body }] } };
       }
       default:
@@ -148,9 +151,9 @@ export class FakeMcp {
 /** The same server over Streamable HTTP. */
 export class FakeHttpServer extends FakeMcp {
   /** The access token that requests need, if any. */
-  token: string | undefined;
+  token?: string;
   /** The headers of every request so far. */
-  readonly headers: IncomingMessage["headers"][] = [];
+  readonly headers: Array<IncomingMessage["headers"]> = [];
   /** Answers a request in another way, if it returns true. */
   intercept: (request: IncomingMessage, response: ServerResponse) => boolean = () => false;
   /** The sessions that are open now. */

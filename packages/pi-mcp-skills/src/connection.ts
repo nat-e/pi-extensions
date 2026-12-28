@@ -1,7 +1,6 @@
 import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  type BlobResourceContents,
   JSON_RPC_ERROR_CODES,
   McpAuthRequiredError,
   McpClient,
@@ -98,10 +97,10 @@ export class SkillConnection {
     try {
       const { contents } = await this.client.readResource(uri, { signal: this.signal });
       const [content] = contents;
-      if (!content) throw new MismatchError("the server sent no content for one of its files");
       // Some servers send both fields, with null for the one that the file doesn't have.
-      const isText = "text" in content && typeof content.text === "string";
-      return isText ? Buffer.from(content.text) : Buffer.from((content as BlobResourceContents).blob, "base64");
+      if (content && "text" in content && typeof content.text === "string") return Buffer.from(content.text);
+      if (content && "blob" in content) return Buffer.from(content.blob, "base64");
+      throw new MismatchError("the server sent no content for one of its files");
     } catch (error) {
       if (isUnknownUri(error)) throw new MismatchError("the server no longer has one of its files");
       throw error;

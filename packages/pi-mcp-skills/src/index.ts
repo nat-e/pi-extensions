@@ -144,10 +144,10 @@ function joinCatalog(pi: ExtensionAPI, ctx: ExtensionContext, cwd: string): Memb
     catalog: joined.catalog,
     isOwn,
     async leave() {
-      // A resumed subagent may already have entered again under the same ID.
-      if (registry.get(id) === joined) registry.delete(id);
       joined.userCount--;
       if (joined.userCount === 0) await joined.catalog.close();
+      // Only now, as the folder is taken until it's deleted. The session may have entered again under the same ID.
+      if (registry.get(id) === joined) registry.delete(id);
     },
   };
 }

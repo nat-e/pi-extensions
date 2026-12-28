@@ -73,7 +73,8 @@ export class SkillCatalog {
    *
    * @param path An absolute path, also one of an earlier session, as in the history of a fork.
    * @returns The path of the checked file in this session, or undefined for a path that has nothing to do with skills.
-   * @throws {SkillError} If it isn't a file that the server listed, nor a folder with such files where that is allowed.
+   * @throws {SkillError} If that fails, or if the path isn't one of a file that the server listed, nor of a folder with
+   *     such files where that is allowed.
    */
   async loadPath(
     path: string,

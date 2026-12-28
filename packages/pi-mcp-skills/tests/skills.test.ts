@@ -557,6 +557,18 @@ describe("skills of MCP servers", () => {
       assert.match((await reloaded.send("/skill:linear-triage")) ?? "", /Read `references/);
     });
 
+    it("can still be ending when their parent reloads", async () => {
+      const parent = await start();
+      const child = await parent.subagent();
+      await parent.end();
+      const ending = child.end();
+      const reloaded = await start({ id: parent.id });
+      await ending;
+
+      assert.notEqual(reloaded.path("linear-triage"), child.path("linear-triage"));
+      assert.ok(existsSync(reloaded.path("linear-triage")));
+    });
+
     it("don't connect in another folder either when MCP is off", async () => {
       const parent = await start({ hasBuiltInMcp: false });
       const child = await start({ parent: parent.id, folders: { ...folders, project: folders.agent } });

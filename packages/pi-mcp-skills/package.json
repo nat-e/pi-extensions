@@ -1,0 +1,48 @@
+{
+  "name": "@nat-e/pi-mcp-skills",
+  "version": "0.0.0",
+  "description": "Use the Agent Skills that your MCP servers serve as normal Pi skills: listed by Pi, loaded by the model when they fit, and available as /skill:<server>-<name>.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "mcp",
+    "model-context-protocol",
+    "skills",
+    "agent-skills",
+    "skills-over-mcp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nat-e/pi-extensions.git",
+    "directory": "packages/pi-mcp-skills"
+  },
+  "bugs": {
+    "url": "https://github.com/nat-e/pi-extensions/issues"
+  },
+  "homepage": "https://github.com/nat-e/pi-extensions/tree/main/packages/pi-mcp-skills#readme",
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@earendil-works/pi-mcp": "^1.12.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0"
+  }
+}

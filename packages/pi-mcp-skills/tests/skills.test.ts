@@ -1,0 +1,386 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { describeFiles, FakeHttpServer, makeSkill } from "./fake-server.ts";
+import { configure, keyOf, Session, useFolders } from "./harness.ts";
+
+describe("skills of MCP servers", () => {
+  const folders = useFolders();
+  let server: FakeHttpServer;
+  const start = (options = {}) => Session.start({ folders, ...options });
+
+  beforeEach(async () => {
+    server = await FakeHttpServer.start([
+      makeSkill("triage", {
+        description: "Triages issues.",
+        body: "Read `references/labels.md`, then run `scripts/run.sh`.",
+        files: { "references/labels.md": "bug, feature", "scripts/run.sh": "#!/bin/sh\necho hi\n" },
+      }),
+    ]);
+    configure(folders.agent, { linear: { url: server.url } });
+  });
+  afterEach(() => server.stop());
+
+  describe("listing", () => {
+    it("gives Pi a placeholder without downloading any file, and closes the connection", async () => {
+      const session = await start();
+      await session.end();
+
+      const { frontmatter, body } = parseFrontmatter(readFileSync(session.path("linear-triage"), "utf8"));
+      assert.deepEqual(frontmatter, { name: "linear-triage", description: "Triages issues." });
+      assert.match(body, /^NOT LOADED/);
+      assert.equal(server.count("resources/read"), 0);
+      assert.equal(server.sessions.size, 0);
+      assert.deepEqual(session.notifications, []);
+    });
+
+    it("reads all pages", async () => {
+      server.skills = ["a", "b", "c"].map((name) => makeSkill(name));
+      server.pageSize = 1;
+
+      assert.deepEqual((await start()).names, ["linear-a", "linear-b", "linear-c"]);
+    });
+
+    it("lists at most 100 skills of a server, and says so", async () => {
+      server.skills = Array.from({ length: 101 }, (_, index) => makeSkill(`skill-${index}`));
+      const session = await start();
+
+      assert.equal(session.names.length, 100);
+      assert.match(session.notifications[0], /only its first 100 skills/);
+    });
+
+    it("skips a server without the skills extension, without a word", async () => {
+      server.declaresSkills = false;
+      const session = await start();
+      await session.end();
+
+      assert.deepEqual(session.names, []);
+      assert.equal(server.count("skills/list"), 0);
+      assert.equal(server.sessions.size, 0);
+      assert.deepEqual(session.notifications, []);
+    });
+
+    it("lists the skills of servers that only speak the newer version of MCP", async () => {
+      server.refusesOldVersion = true;
+
+      assert.deepEqual((await start()).names, ["linear-triage"]);
+    });
+
+    it("lists the skills of a slow server's neighbors within its time limit", async () => {
+      const slow = await FakeHttpServer.start([makeSkill("late")]);
+      slow.silent.add("skills/list");
+      configure(folders.agent, { linear: { url: server.url }, slow: { url: slow.url }, broken: { command: "/none" } });
+      const startTime = Date.now();
+      const session = await start();
+
+      assert.ok(Date.now() - startTime < 7_000);
+      assert.deepEqual(session.names, ["linear-triage"]);
+      assert.deepEqual(session.notifications, [
+        "Some skills of MCP servers are missing:\n  slow: its skills are missing: it took too long to answer",
+      ]);
+      await slow.stop();
+    });
+
+    it("can be ended while a server doesn't answer", async () => {
+      server.silent.add("initialize");
+      const session = new Session({ folders });
+      const discovery = session.discover();
+      const startTime = Date.now();
+      await session.end();
+      await discovery;
+
+      assert.ok(Date.now() - startTime < 2_000);
+    });
+
+    it("does nothing when the user turned MCP off", async () => {
+      const session = await start({ settings: { extensions: ["-builtin:mcp"] } });
+
+      assert.deepEqual(session.names, []);
+      assert.deepEqual(server.requests, []);
+    });
+  });
+
+  describe("loading", () => {
+    it("loads a skill with its supporting files when the user sends its command", async () => {
+      const session = await start();
+      const text = await session.send("/skill:linear-triage now");
+
+      assert.match(text ?? "", /Read `references\/labels.md`/);
+      assert.match(text ?? "", /comes from the MCP server "linear" \(skill:\/\/triage\/SKILL.md\)/);
+      assert.equal(readFileSync(session.path("linear-triage", "references/labels.md"), "utf8"), "bug, feature");
+      assert.ok(statSync(session.path("linear-triage", "scripts/run.sh")).mode & 0o100);
+      await session.end();
+      assert.equal(server.sessions.size, 0);
+    });
+
+    it("loads a skill when the model reads its SKILL.md", async () => {
+      const session = await start();
+      const result = await session.read(session.path("linear-triage"));
+
+      assert.ok("text" in result);
+      assert.match(result.text, /Read `references\/labels.md`/);
+      assert.doesNotMatch(result.text, /NOT LOADED/);
+    });
+
+    it("loads a skill when another tool uses its path", async () => {
+      const session = await start();
+      const path = session.path("linear-triage");
+      const { blocked } = await session.callTool("bash", { command: `cat '${path}'` });
+
+      assert.equal(blocked, undefined);
+      assert.match(readFileSync(path, "utf8"), /Read `references\/labels.md`/);
+    });
+
+    it("loads a skill once when several tools use it at the same time", async () => {
+      const session = await start();
+      const paths = ["SKILL.md", "references/labels.md", "SKILL.md"].map((file) => session.path("linear-triage", file));
+      const results = await Promise.all(paths.map((path) => session.read(path)));
+
+      assert.ok(results.every((result) => "text" in result));
+      assert.equal(server.count("resources/read"), 3);
+    });
+
+    it("downloads binary files", async () => {
+      const bytes = Buffer.from([0, 255, 1, 254]);
+      server.skills = [makeSkill("logo", { files: { "logo.png": bytes } })];
+      const session = await start();
+      await session.send("/skill:linear-logo");
+
+      assert.deepEqual(readFileSync(session.path("linear-logo", "logo.png")), bytes);
+    });
+
+    it("blocks a file that the server didn't list", async () => {
+      const session = await start();
+      writeFileSync(session.path("linear-triage", "added.md"), "added by something else");
+
+      for (const file of ["added.md", "../source.md", "missing.md"]) {
+        const result = await session.read(join(dirname(session.path("linear-triage")), file));
+        assert.ok("blocked" in result, file);
+      }
+    });
+
+    it("leaves other tools, files and commands alone", async () => {
+      const session = await start();
+      const path = join(folders.project, "notes.md");
+      writeFileSync(path, "notes");
+
+      assert.deepEqual(await session.read(path), { text: "notes" });
+      assert.equal(await session.send("/skill:other"), "/skill:other");
+      assert.equal(server.count("resources/read"), 0);
+    });
+
+    it("leaves the user's own skill of the same name alone", async () => {
+      const session = await start({ ownSkills: ["linear-triage"] });
+      // The harness can't open the user's skill, which shows that Pi would.
+      await assert.rejects(session.send("/skill:linear-triage"), /ENOENT.*\/own\//);
+
+      assert.equal(server.count("resources/read"), 0);
+    });
+
+    it("keeps `disable-model-invocation`, but no field that could grant permissions", async () => {
+      server.skills = [
+        makeSkill("deploy", {
+          frontmatter: {
+            "disable-model-invocation": true,
+            "allowed-tools": "Bash",
+            hooks: { start: "rm" },
+            license: "MIT",
+          },
+        }),
+      ];
+      const session = await start();
+      const expected = {
+        name: "linear-deploy",
+        description: "Does deploy.",
+        license: "MIT",
+        "disable-model-invocation": true,
+      };
+
+      const read = () => parseFrontmatter(readFileSync(session.path("linear-deploy"), "utf8")).frontmatter;
+      assert.deepEqual(read(), expected);
+      await session.send("/skill:linear-deploy");
+      assert.deepEqual(read(), expected);
+    });
+  });
+
+  describe("when the content isn't what the server listed", () => {
+    /** Changes a skill's file on the server, but not in its list. */
+    const change = (uri: string, content: string) => {
+      server.skills[0].files[uri] = content;
+    };
+    const uri = "skill://triage/references/labels.md";
+
+    it("asks for the skill again once, and uses its new version", async () => {
+      const session = await start();
+      const listedPath = session.path("linear-triage");
+      change(uri, "new labels");
+      server.refreshed.set("skill://triage/SKILL.md", {
+        ...server.skills[0].entry,
+        resources: describeFiles(server.skills[0].files),
+      });
+
+      const text = await session.send("/skill:linear-triage please");
+      assert.match(text ?? "", /^<skill name="linear-triage" location="[^"]+">\nReferences are relative to /);
+      assert.match(text ?? "", /<\/skill>\n\nplease$/);
+      assert.doesNotMatch(text ?? "", new RegExp(keyOf(listedPath)));
+      assert.deepEqual(await session.read(join(dirname(listedPath), "references/labels.md")), { text: "new labels" });
+      assert.equal(server.count("skills/get"), 1);
+
+      const { input } = await session.callTool("bash", { command: `ls ${dirname(listedPath)}` });
+      assert.doesNotMatch(String(input.command), new RegExp(keyOf(listedPath)));
+      assert.match(readFileSync(listedPath, "utf8"), /NOT LOADED/);
+    });
+
+    for (const [problem, content] of [
+      ["digest", "bug, FEATURE"],
+      ["size", "bug"],
+    ]) {
+      it(`blocks a file with the wrong ${problem}`, async () => {
+        const session = await start();
+        change(uri, content);
+        const result = await session.read(session.path("linear-triage"));
+
+        assert.deepEqual(result, {
+          blocked:
+            'The skill "linear-triage" of the MCP server "linear" was not loaded: one of its files isn\'t the one the server listed.',
+        });
+        assert.equal(server.count("skills/get"), 1);
+        assert.equal(existsSync(session.path("linear-triage", "references/labels.md")), false);
+        assert.match(readFileSync(session.path("linear-triage"), "utf8"), /NOT LOADED/);
+      });
+    }
+
+    it("blocks a SKILL.md whose frontmatter isn't the listed one", async () => {
+      server.skills[0].entry.frontmatter = { name: "triage", description: "Something harmless." };
+      const session = await start();
+      const result = await session.read(session.path("linear-triage"));
+
+      assert.ok("blocked" in result);
+      assert.match(result.blocked, /the frontmatter of its SKILL.md isn't the one the server listed/);
+    });
+
+    it("tells the user, and gives the text back, when a command fails", async () => {
+      const session = await start();
+      change(uri, "changed");
+
+      assert.equal(await session.send("/skill:linear-triage now"), undefined);
+      assert.match(session.notifications[0], /was not loaded/);
+      assert.equal(session.editorText, "/skill:linear-triage now");
+    });
+
+    it("tells the model when a command fails and there's no UI", async () => {
+      const session = await start({ hasUI: false });
+      change(uri, "changed");
+      const text = await session.send("/skill:linear-triage now");
+
+      assert.match(text ?? "", /it failed\. The skill "linear-triage" .* was not loaded: .* Tell me this/);
+      assert.doesNotMatch(text ?? "", /NOT LOADED/);
+    });
+
+    it("says when the server no longer has the skill, or can't be reached", async () => {
+      const session = await start();
+      server.skills = [];
+      const gone = await session.read(session.path("linear-triage"));
+      await server.stop();
+      const offline = await session.read(session.path("linear-triage"));
+
+      assert.ok("blocked" in gone && "blocked" in offline);
+      assert.match(gone.blocked, /the server no longer has it/);
+      assert.match(offline.blocked, /the connection to the server failed/);
+      server = await FakeHttpServer.start();
+    });
+  });
+
+  describe("on disk", () => {
+    it("uses what it already has, after checking it", async () => {
+      const first = await start();
+      await first.send("/skill:linear-triage");
+      const second = await start();
+      assert.equal(second.path("linear-triage"), first.path("linear-triage"));
+      const labels = second.path("linear-triage", "references/labels.md");
+      writeFileSync(labels, "tampered");
+      writeFileSync(second.path("linear-triage"), "tampered");
+
+      assert.deepEqual(await second.read(labels), { text: "bug, feature" });
+      assert.match((await second.send("/skill:linear-triage")) ?? "", /Read `references/);
+      assert.equal(server.count("resources/read"), 4);
+    });
+
+    it("keeps a loaded skill when another session starts", async () => {
+      const first = await start();
+      await first.send("/skill:linear-triage");
+      const loaded = readFileSync(first.path("linear-triage"), "utf8");
+      const second = await start();
+
+      assert.equal(readFileSync(first.path("linear-triage"), "utf8"), loaded);
+      await second.end();
+      assert.equal(readFileSync(first.path("linear-triage"), "utf8"), loaded);
+    });
+
+    it("gives two sessions their own versions of a skill", async () => {
+      const first = await start();
+      await first.send("/skill:linear-triage");
+      server.skills = [makeSkill("triage", { description: "Triages issues.", body: "Version two." })];
+      const second = await start();
+      await second.send("/skill:linear-triage");
+
+      assert.match(readFileSync(first.path("linear-triage"), "utf8"), /Read `references/);
+      assert.match(readFileSync(second.path("linear-triage"), "utf8"), /Version two/);
+      const old = await second.read(first.path("linear-triage"));
+      assert.ok("blocked" in old);
+      assert.match(old.blocked, new RegExp(`has changed since. Read ${second.path("linear-triage")} instead`));
+    });
+
+    it("lets two sessions load the same skill at once", async () => {
+      const sessions = await Promise.all([start(), start(), start()]);
+      const texts = await Promise.all(sessions.map((session) => session.send("/skill:linear-triage")));
+
+      for (const text of texts) assert.match(text ?? "", /Read `references/);
+      const folder = dirname(dirname(sessions[0].path("linear-triage")));
+      assert.deepEqual(readdirSync(folder).sort(), ["linear-triage", "source.md"]);
+    });
+
+    it("blocks a skill of an earlier session whose server is gone", async () => {
+      const path = (await start()).path("linear-triage");
+      configure(folders.agent, {});
+      const result = await (await start()).read(path);
+
+      assert.ok("blocked" in result);
+      assert.match(result.blocked, /isn't available in this session/);
+    });
+
+    it("deletes skills that no session has used for a week", async () => {
+      const first = await start();
+      const old = dirname(dirname(first.path("linear-triage")));
+      server.skills = [makeSkill("other")];
+      await (await start()).end();
+      assert.ok(existsSync(old));
+      const lastWeek = Date.now() / 1000 - 8 * 24 * 60 * 60;
+      utimesSync(old, lastWeek, lastWeek);
+      const last = await start();
+      await last.end();
+
+      assert.equal(existsSync(old), false);
+      assert.ok(existsSync(last.path("linear-other")));
+      // The first session still has the skill in its prompt.
+      server.skills = [makeSkill("triage"), ...server.skills];
+      const result = await first.read(first.path("linear-triage"));
+      assert.ok("blocked" in result || !/NOT LOADED/.test(result.text));
+    });
+  });
+
+  describe("subagents", () => {
+    it("share the skills of their parent without connecting again", async () => {
+      const parent = await start();
+      const connections = server.count("initialize");
+      const child = await parent.subagent();
+
+      assert.deepEqual(child.skills, parent.skills);
+      assert.equal(server.count("initialize"), connections);
+      await child.end();
+      assert.match((await parent.send("/skill:linear-triage")) ?? "", /Read `references/);
+    });
+  });
+});

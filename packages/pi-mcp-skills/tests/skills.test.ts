@@ -81,6 +81,16 @@ describe("skills of MCP servers", () => {
       assert.deepEqual((await start()).names, ["linear-triage"]);
     });
 
+    it("tells which setting a server needs that only lists its skills on the newer version", async () => {
+      server.onlyOnNewVersion = true;
+      const session = await start();
+      assert.deepEqual(session.names, []);
+      assert.match(session.notifications[0], /linear: .* Set "protocol": "2026-07-28" for it in mcp.json/);
+
+      configure(folders.agent, { linear: { url: server.url, protocol: "2026-07-28" } });
+      assert.deepEqual((await start()).names, ["linear-triage"]);
+    });
+
     it("lists the skills of a slow server's neighbors within its time limit", async () => {
       const slow = await FakeHttpServer.start([makeSkill("late")]);
       slow.silent.add("skills/list");

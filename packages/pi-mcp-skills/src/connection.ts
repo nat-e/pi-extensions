@@ -57,11 +57,24 @@ export class SkillConnection {
   async *list(): AsyncGenerator<unknown[]> {
     let cursor: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
-      const { skills, nextCursor } = await this.request("skills/list", cursor === undefined ? {} : { cursor });
+      const { skills, nextCursor } = await this.listPage(cursor === undefined ? {} : { cursor });
       if (!Array.isArray(skills)) throw new SkillError("the server sent an invalid list of skills");
       yield skills;
       if (typeof nextCursor !== "string" || nextCursor === "" || nextCursor === cursor) return;
       cursor = nextCursor;
+    }
+  }
+
+  private async listPage(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    try {
+      return await this.request("skills/list", params);
+    } catch (error) {
+      // Some servers declare the extension on the older version too, but only answer on the newer one.
+      const isRefused = error instanceof McpError && error.code === JSON_RPC_ERROR_CODES.methodNotFound;
+      if (!isRefused || this.client.protocolVersion === STATELESS_PROTOCOL_VERSION) throw error;
+      throw new SkillError(
+        `it only lists them on a newer version of MCP. Set "protocol": "${STATELESS_PROTOCOL_VERSION}" for it in mcp.json, then run /reload`,
+      );
     }
   }
 

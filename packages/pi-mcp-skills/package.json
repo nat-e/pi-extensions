@@ -1,0 +1,50 @@
+{
+  "name": "@nat-e/pi-mcp-skills",
+  "version": "0.1.0",
+  "description": "Adds skills served by your MCP servers to Pi, through the MCP skills extension io.modelcontextprotocol/skills (SEP-2640)",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "mcp",
+    "model-context-protocol",
+    "skills",
+    "agent-skills",
+    "skills-over-mcp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nat-e/pi-extensions.git",
+    "directory": "packages/pi-mcp-skills"
+  },
+  "bugs": {
+    "url": "https://github.com/nat-e/pi-extensions/issues"
+  },
+  "homepage": "https://github.com/nat-e/pi-extensions/tree/main/packages/pi-mcp-skills#readme",
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "image": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-mcp-skills/docs/preview.png",
+    "video": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-mcp-skills/docs/demo.mp4"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@earendil-works/pi-mcp": "^1.12.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0"
+  }
+}

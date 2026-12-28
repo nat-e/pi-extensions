@@ -5,6 +5,7 @@
   "include-component-in-tag": true,
   "packages": {
     "packages/pi-usage": { "component": "pi-usage" },
-    "packages/pi-secrets": { "component": "pi-secrets" }
+    "packages/pi-secrets": { "component": "pi-secrets" },
+    "packages/pi-mcp-skills": { "component": "pi-mcp-skills" }
   }
 }

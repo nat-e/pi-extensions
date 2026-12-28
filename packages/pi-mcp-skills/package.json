@@ -1,6 +1,6 @@
 {
   "name": "@nat-e/pi-mcp-skills",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Use the Agent Skills that your MCP servers serve as normal Pi skills: listed by Pi, loaded by the model when they fit, and available as /skill:<server>-<name>.",
   "type": "module",
   "license": "MIT",

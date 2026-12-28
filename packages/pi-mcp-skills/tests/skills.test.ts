@@ -233,24 +233,30 @@ describe("skills of MCP servers", () => {
       assert.match(readFileSync(listedPath, "utf8"), /NOT LOADED/);
     });
 
-    for (const [problem, content] of [
-      ["digest", "bug, FEATURE"],
-      ["size", "bug"],
-    ]) {
-      it(`blocks a file with the wrong ${problem}`, async () => {
-        const session = await start();
-        change(uri, content);
-        const result = await session.read(session.path("linear-triage"));
+    const expectBlocked = async () => {
+      const session = await start();
+      const result = await session.read(session.path("linear-triage"));
 
-        assert.deepEqual(result, {
-          blocked:
-            'The skill "linear-triage" of the MCP server "linear" was not loaded: one of its files isn\'t the one the server listed.',
-        });
-        assert.equal(server.count("skills/get"), 1);
-        assert.equal(existsSync(session.path("linear-triage", "references/labels.md")), false);
-        assert.match(readFileSync(session.path("linear-triage"), "utf8"), /NOT LOADED/);
+      assert.deepEqual(result, {
+        blocked:
+          'The skill "linear-triage" of the MCP server "linear" was not loaded: one of its files isn\'t the one the server listed.',
       });
-    }
+      assert.equal(server.count("skills/get"), 1);
+      assert.equal(existsSync(session.path("linear-triage", "references/labels.md")), false);
+      assert.match(readFileSync(session.path("linear-triage"), "utf8"), /NOT LOADED/);
+    };
+
+    it("blocks a file with the wrong digest", async () => {
+      change(uri, "bug, FEATURE");
+      await expectBlocked();
+    });
+
+    it("blocks a file with the wrong size", async () => {
+      for (const file of server.skills[0].entry.resources as { uri: string; size: number }[]) {
+        if (file.uri === uri) file.size++;
+      }
+      await expectBlocked();
+    });
 
     it("blocks a SKILL.md whose frontmatter isn't the listed one", async () => {
       server.skills[0].entry.frontmatter = { name: "triage", description: "Something harmless." };

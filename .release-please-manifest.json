@@ -1,4 +1,5 @@
 {
   "packages/pi-usage": "0.1.1",
-  "packages/pi-secrets": "0.2.1"
+  "packages/pi-secrets": "0.2.1",
+  "packages/pi-mcp-skills": "0.1.0"
 }

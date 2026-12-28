@@ -9,6 +9,7 @@ Extensions for the [Pi](https://pi.dev) coding agent, published to npm under `@n
 |---|---|
 | [`@nat-e/pi-usage`](packages/pi-usage) | A `/usage` command that shows your Claude, ChatGPT and Google (Antigravity) subscription limits on one screen. |
 | [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets while keeping their values out of the conversation. Prevents accidents, not attacks. |
+| [`@nat-e/pi-mcp-skills`](packages/pi-mcp-skills) | The Agent Skills that your MCP servers serve, as normal Pi skills. |
 
 Install one with `pi install npm:@nat-e/<package>`.
 

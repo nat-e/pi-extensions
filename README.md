@@ -9,7 +9,7 @@ Extensions for the [Pi](https://pi.dev) coding agent, published to npm under `@n
 |---|---|
 | [`@nat-e/pi-usage`](packages/pi-usage) | A `/usage` command that shows your Claude, ChatGPT and Google (Antigravity) subscription limits on one screen. |
 | [`@nat-e/pi-secrets`](packages/pi-secrets) | Tools and a skill to enter, show and use secrets while keeping their values out of the conversation. Prevents accidents, not attacks. |
-| [`@nat-e/pi-mcp-skills`](packages/pi-mcp-skills) | The Agent Skills that your MCP servers serve, as normal Pi skills. |
+| [`@nat-e/pi-mcp-skills`](packages/pi-mcp-skills) | Adds skills served by your MCP servers to Pi, through the MCP skills extension [`io.modelcontextprotocol/skills`](https://github.com/modelcontextprotocol/ext-skills) ([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)). |
 
 Install one with `pi install npm:@nat-e/<package>`.
 
@@ -20,6 +20,10 @@ Install one with `pi install npm:@nat-e/<package>`.
 ### `@nat-e/pi-secrets`
 
 ![@nat-e/pi-secrets asking for API_KEY, loading WEBHOOK_SECRET with curl, redacting run_with_secrets output and displaying the secret privately](packages/pi-secrets/docs/demo.gif)
+
+### `@nat-e/pi-mcp-skills`
+
+![@nat-e/pi-mcp-skills listing two skills of an MCP server, then Pi loading one with its supporting file to write release notes](packages/pi-mcp-skills/docs/demo.gif)
 
 ## Development
 

@@ -4,9 +4,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/nat-e/pi-extensions/blob/main/LICENSE)
 [![CI](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/nat-e/pi-extensions/actions/workflows/ci.yml)
 
-MCP servers can serve [Agent Skills](https://agentskills.io) next to their tools, with the MCP skills extension [`io.modelcontextprotocol/skills`](https://github.com/modelcontextprotocol/ext-skills). [Pi](https://pi.dev) doesn't read them yet. With this extension, the skills of the MCP servers you have set up in Pi are normal Pi skills: Pi lists them, the model loads them when they fit the task, and you can load one with `/skill:<name>`.
+Adds skills served by your MCP servers to [Pi](https://pi.dev).
+
+MCP servers can serve [Agent Skills](https://agentskills.io) next to their tools, through the MCP skills extension [`io.modelcontextprotocol/skills`](https://github.com/modelcontextprotocol/ext-skills) ([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)). Pi doesn't read them yet. With this package, the skills of the MCP servers you have set up in Pi are normal Pi skills: Pi lists them, the model loads them when they fit the task, and you can load one with `/skill:<name>`.
 
 **A connected server can give Pi instructions.** Skills load without asking you, and a skill can tell the model to run commands or scripts on your machine. Only add servers you trust. See [Trust](#trust).
+
+![Demo of @nat-e/pi-mcp-skills listing two skills of an MCP server, then Pi loading one with its supporting file to write release notes](https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-mcp-skills/docs/demo.gif)
 
 ## Install
 

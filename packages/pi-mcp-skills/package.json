@@ -1,7 +1,7 @@
 {
   "name": "@nat-e/pi-mcp-skills",
   "version": "0.1.0",
-  "description": "Use the Agent Skills that your MCP servers serve as normal Pi skills: listed by Pi, loaded by the model when they fit, and available as /skill:<server>-<name>.",
+  "description": "Adds skills served by your MCP servers to Pi, through the MCP skills extension io.modelcontextprotocol/skills (SEP-2640)",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -31,7 +31,9 @@
   "pi": {
     "extensions": [
       "./src/index.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-mcp-skills/docs/preview.png",
+    "video": "https://raw.githubusercontent.com/nat-e/pi-extensions/main/packages/pi-mcp-skills/docs/demo.mp4"
   },
   "publishConfig": {
     "access": "public"

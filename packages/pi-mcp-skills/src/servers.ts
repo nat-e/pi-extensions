@@ -1,8 +1,12 @@
-import { type ChildProcess, type ExecException, exec, execFile } from "node:child_process";
+import { type ExecException, exec, execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_DIR_NAME, getShellConfig } from "@earendil-works/pi-coding-agent";
+import {
+  CONFIG_DIR_NAME,
+  getShellConfig,
+  type RegisteredMcpServer,
+  SHELL_COMMAND_ENV_VAR,
+} from "@earendil-works/pi-coding-agent";
 import {
   isMcpServerOverride,
   type McpHttpServerConfig,
@@ -10,8 +14,8 @@ import {
   mcpNamespace,
   validateMcpServerConfig,
 } from "@earendil-works/pi-mcp";
-import { isRecord } from "./entry.ts";
 import { SkillError } from "./errors.ts";
+import { isRecord } from "./values.ts";
 
 export interface HttpServer {
   kind: "http";
@@ -36,7 +40,7 @@ export interface ServerSources {
   /** Whether the user trusts the project, whose own servers are left out otherwise. */
   projectTrusted: boolean;
   /** The servers of extensions: `pi.getMcpServers()`. */
-  registered: readonly { name: string; config: unknown }[];
+  registered: readonly Pick<RegisteredMcpServer, "name" | "config">[];
 }
 
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -109,13 +113,6 @@ function addServer(servers: Map<string, Server>, server: Server | undefined): vo
   servers.set(server.name, server);
 }
 
-/** Replaces `~` at the start of a path with the home directory. */
-export function expandHome(path: string): string {
-  if (path === "~") return homedir();
-  const isInHome = path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\"));
-  return isInHome ? join(homedir(), path.slice(2)) : path;
-}
-
 /**
  * Returns the headers or environment variables of a server, with `${VAR}` and `!command` replaced.
  *
@@ -151,23 +148,24 @@ function runCommand(command: string, signal: AbortSignal): Promise<string | unde
     const onEnd = (error: ExecException | null, stdout: string) => {
       resolve(error ? undefined : stdout.trim() || undefined);
     };
-    startCommand(command, options, onEnd).stdin?.end();
+    const shell = process.platform === "win32" ? findBash() : undefined;
+    if (!shell) {
+      exec(command, options, onEnd).stdin?.end();
+      return;
+    }
+    // How the command gets there depends on the kind of Bash.
+    const { commandTransport = "argv" } = shell;
+    const args = commandTransport === "argv" ? [...shell.args, command] : shell.args;
+    const env = commandTransport === "env" ? { ...process.env, [SHELL_COMMAND_ENV_VAR]: command } : process.env;
+    const child = execFile(shell.shell, args, { ...options, env }, onEnd);
+    child.stdin?.end(commandTransport === "stdin" ? command : undefined);
   });
 }
 
-/** Starts a command in the shell that Pi uses for these: Bash on Windows if there is one, else the system's own. */
-function startCommand(
-  command: string,
-  options: { timeout: number; signal: AbortSignal; encoding: "utf8"; windowsHide: boolean },
-  onEnd: (error: ExecException | null, stdout: string) => void,
-): ChildProcess {
-  if (process.platform === "win32") {
-    try {
-      const { shell, args, commandTransport = "argv" } = getShellConfig();
-      if (commandTransport === "argv") return execFile(shell, [...args, command], options, onEnd);
-    } catch {
-      // There is no Bash.
-    }
+function findBash(): ReturnType<typeof getShellConfig> | undefined {
+  try {
+    return getShellConfig();
+  } catch {
+    return undefined;
   }
-  return exec(command, options, onEnd);
 }

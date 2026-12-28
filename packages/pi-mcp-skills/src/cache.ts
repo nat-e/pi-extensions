@@ -1,9 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, link, mkdir, readdir, readFile, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
-  fileSystemKey,
+  chmod,
+  constants,
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
+import {
   isListedContent,
   readInstructions,
   renderFrontmatter,
@@ -12,9 +25,10 @@ import {
   type SkillFile,
 } from "./entry.ts";
 import { MismatchError, SkillError } from "./errors.ts";
+import { fileSystemKey, resolveLinks } from "./paths.ts";
 
 /** The folder in Pi's own that holds the skills of all servers. Pi looks for no skills there by itself. */
-export const CACHE_FOLDER = "mcp-skills";
+const CACHE_FOLDER = "mcp-skills";
 
 /** One version of a skill on disk: `mcp-skills/<server>/<key>/<name>/`. */
 export interface SkillFolder {
@@ -29,12 +43,24 @@ export interface SkillFolder {
   skillFile: string;
 }
 
+/** The part of the cache that a path leads to. A path to the folder of a server or of all has no key. */
+export interface CacheLocation {
+  key?: string;
+  name?: string;
+  /** The path in the skill's folder, with `/` separators. Empty for that folder itself. */
+  file: string;
+}
+
 /** Part of every key. Change it when the content of the files that this code writes changes. */
 const FORMAT_VERSION = 1;
 /** The server's own SKILL.md, next to the skill's folder. Pi's copy differs, so it can't be checked by its digest. */
 const SOURCE_FILE = "source.md";
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const PARALLEL_DOWNLOADS = 8;
+const FOLDER_PATH = new RegExp(
+  `${CACHE_FOLDER}[\\\\/]+(?<server>[A-Za-z0-9_-]+)[\\\\/]+(?<key>[0-9a-f]{16})(?:[\\\\/]+(?<name>[a-z0-9-]+))?`,
+  "gi",
+);
 
 /**
  * The skills on disk. Sessions share it, and need no lock: what a folder can hold is fixed by its key, a file is
@@ -55,11 +81,24 @@ export class SkillCache {
     return { server, name, entry, key, path, skillFile: join(path, SKILL_FILE) };
   }
 
-  /** Returns the names that lead from the root of all skills to an absolute path, or undefined for one elsewhere. */
-  locate(path: string): string[] | undefined {
-    const inside = relative(fileSystemKey(this.root), fileSystemKey(path));
-    if (inside === "") return [];
-    return inside.startsWith("..") || isAbsolute(inside) ? undefined : inside.split(sep);
+  /** Says which part of the cache an absolute path without links leads to, or undefined for a path elsewhere. */
+  locate(path: string): CacheLocation | undefined {
+    const root = resolveLinks(this.root).split(sep);
+    const segments = path.split(sep);
+    if (!root.every((segment, index) => fileSystemKey(segment) === fileSystemKey(segments[index] ?? ""))) {
+      return undefined;
+    }
+    const [, key, name, ...file] = segments.slice(root.length);
+    return { key: key?.toLowerCase(), name: name && fileSystemKey(name), file: file.join("/") };
+  }
+
+  /** Finds the folders that a text names, whether they exist or not. */
+  findLocations(text: string): { server: string; key: string; name?: string }[] {
+    return [...text.matchAll(FOLDER_PATH)].map(({ groups = {} }) => ({
+      server: groups.server,
+      key: groups.key.toLowerCase(),
+      name: groups.name?.toLowerCase(),
+    }));
   }
 
   /** Whether a folder with this key exists, from this or another session. */
@@ -192,14 +231,20 @@ async function isUnused(path: string): Promise<boolean> {
   return Date.now() - mtimeMs >= MAX_AGE_MS;
 }
 
+function isExisting(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "EEXIST";
+}
+
 /** Gives a file a second path in one step. Does nothing if there already is a file at that path. */
 async function linkUnlessExists(path: string, target: string): Promise<void> {
   try {
     await link(path, target);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
     // Some file systems have no links.
-    await writeFile(target, await readFile(path), { flag: "wx", mode: 0o600 });
+    if (!isExisting(error))
+      await copyFile(path, target, constants.COPYFILE_EXCL).catch((copyError) => {
+        if (!isExisting(copyError)) throw copyError;
+      });
   }
 }
 
@@ -231,8 +276,8 @@ ${instructions}
 `;
 }
 
-function renderPlaceholder({ name, entry, skillFile }: SkillFolder): string {
+function renderPlaceholder({ name, entry }: SkillFolder): string {
   return `${renderFrontmatter(name, entry)}
-NOT LOADED: this is a placeholder, not the instructions of the skill "${name}". Pi downloads them when this file is opened with the read tool, or when the user sends /skill:${name}. If you see this text, the skill was not loaded: read ${skillFile} with the read tool, and don't guess what the skill says.
+NOT LOADED: this is a placeholder, not the instructions of the skill "${name}". Pi downloads them when this file is opened with the read tool, or when the user sends /skill:${name}. If you see this text, the skill was not loaded: open this file again with the read tool, and don't guess what the skill says.
 `;
 }

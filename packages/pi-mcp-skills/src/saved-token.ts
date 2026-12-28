@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
-import { isRecord } from "./entry.ts";
+import { isRecord } from "./values.ts";
 
 /**
  * What Pi has saved for a server:
@@ -15,18 +15,42 @@ export type SavedToken = { kind: "valid"; token: string } | { kind: "stale" | "n
 
 /** The time an access token must still be valid for. */
 const MIN_VALIDITY_MS = 5_000;
+/** The time Pi gets to renew a token. */
+const RENEWAL_TIMEOUT_MS = 3_000;
 const POLL_INTERVAL_MS = 100;
 const MAX_READS = 5;
 const HEADER_VALUE = /^[\x21-\x7e]+$/;
 
+interface SavedTokenOptions {
+  /** Pi's own folder. */
+  agentDir: string;
+  /** The server's name and URL, which a token is saved for. */
+  name: string;
+  url: string;
+  signal: AbortSignal;
+}
+
 /**
- * Reads the access token that Pi saved for this server name and URL. Pi doesn't document its file for extensions, so
- * this never writes to it and expects any content.
+ * Finds the access token that Pi saved for a server. Waits a few seconds if Pi has yet to renew it, and then returns a
+ * "stale" one. Pi doesn't document its file for extensions, so this never writes to it and expects any content.
+ *
+ * @param rejected A token that the server didn't accept, which counts as stale.
  */
-export async function readSavedToken(agentDir: string, name: string, url: string): Promise<SavedToken> {
+export async function findSavedToken(options: SavedTokenOptions, rejected?: string): Promise<SavedToken> {
+  const deadline = Date.now() + RENEWAL_TIMEOUT_MS;
+  while (true) {
+    const saved = await readSavedToken(options);
+    const isStale = saved.kind === "stale" || (saved.kind === "valid" && saved.token === rejected);
+    if (!isStale) return saved;
+    if (Date.now() >= deadline) return { kind: "stale" };
+    await sleep(POLL_INTERVAL_MS, undefined, { signal: options.signal });
+  }
+}
+
+async function readSavedToken({ agentDir, name, url, signal }: SavedTokenOptions): Promise<SavedToken> {
   let states: unknown;
   try {
-    states = await readJson(join(agentDir, "mcp-auth.json"));
+    states = await readJson(join(agentDir, "mcp-auth.json"), signal);
   } catch (error) {
     return { kind: (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown" };
   }
@@ -42,14 +66,14 @@ export async function readSavedToken(agentDir: string, name: string, url: string
 }
 
 /** Reads a file that Pi may be writing right now. It doesn't do that in one step, so the file can be cut. */
-async function readJson(path: string): Promise<unknown> {
+async function readJson(path: string, signal: AbortSignal): Promise<unknown> {
   for (let attempt = 1; ; attempt++) {
     const text = await readFile(path, "utf8");
     try {
       return JSON.parse(text);
     } catch (error) {
       if (attempt === MAX_READS) throw error;
-      await sleep(POLL_INTERVAL_MS);
+      await sleep(POLL_INTERVAL_MS, undefined, { signal });
     }
   }
 }
@@ -73,23 +97,4 @@ function parseState(state: unknown, href: string): SavedToken {
   if (tokensExpireAt === undefined) return { kind: "valid", token };
   if (typeof tokensExpireAt !== "number") return { kind: "unknown" };
   return tokensExpireAt - MIN_VALIDITY_MS > Date.now() ? { kind: "valid", token } : { kind: "stale" };
-}
-
-/**
- * Waits while Pi renews a token, and returns what it saved last.
- *
- * @param rejected A token that the server didn't accept, which counts as stale.
- */
-export async function waitForToken(
-  read: () => Promise<SavedToken>,
-  { rejected, timeoutMs, signal }: { rejected?: string; timeoutMs: number; signal: AbortSignal },
-): Promise<SavedToken> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const saved = await read();
-    const isStale = saved.kind === "stale" || (saved.kind === "valid" && saved.token === rejected);
-    if (!isStale) return saved;
-    if (Date.now() >= deadline) return { kind: "stale" };
-    await sleep(POLL_INTERVAL_MS, undefined, { signal });
-  }
 }

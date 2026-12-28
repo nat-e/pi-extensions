@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { expandHome, readServers, resolveValues } from "../src/servers.ts";
+import { expandHome } from "../src/paths.ts";
+import { readServers, resolveValues, type ServerSources } from "../src/servers.ts";
 import { configure, Session, useFolders, writeJson } from "./harness.ts";
 
 const URL_A = "https://a.example/mcp";
@@ -13,7 +14,7 @@ const URL_B = "https://b.example/mcp";
 
 describe("readServers", () => {
   const folders = useFolders();
-  const read = (options: { projectTrusted?: boolean; registered?: { name: string; config: unknown }[] } = {}) =>
+  const read = (options: { projectTrusted?: boolean; registered?: ServerSources["registered"] } = {}) =>
     readServers({ agentDir: folders.agent, cwd: folders.project, projectTrusted: true, registered: [], ...options });
   const urls = (options?: Parameters<typeof read>[0]) =>
     Object.fromEntries(

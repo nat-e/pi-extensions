@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach } from "node:test";
 import { type ExtensionAPI, type ExtensionContext, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import extension from "../src/index.ts";
+import type { ServerSources } from "../src/servers.ts";
 
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 
@@ -52,7 +53,7 @@ interface SessionOptions {
   trusted?: boolean;
   parent?: string;
   /** What `pi.getMcpServers()` returns. */
-  registered?: { name: string; config: unknown }[];
+  registered?: ServerSources["registered"];
   /** Names of the user's own skills, which Pi prefers. */
   ownSkills?: string[];
   /** Whether Pi's own MCP support is on. It is by default. */

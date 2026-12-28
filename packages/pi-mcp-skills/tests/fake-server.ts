@@ -1,9 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-
-const OLD_VERSION = "2025-11-25";
-const NEW_VERSION = "2026-07-28";
+import { JSON_RPC_ERROR_CODES, LATEST_PROTOCOL_VERSION, STATELESS_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 
 /** An entry of `skills/list`. Loosely typed, as tests make invalid ones. */
 export interface Entry {
@@ -95,19 +93,25 @@ export class FakeMcp {
       resources: {},
       ...(this.declaresSkills ? { extensions: { "io.modelcontextprotocol/skills": {} } } : {}),
     };
-    const unknownMethod = { error: { code: -32601, message: "Method not found" } };
+    const unknownMethod = { error: { code: JSON_RPC_ERROR_CODES.methodNotFound, message: "Method not found" } };
     switch (method) {
       case "initialize":
         if (this.refusesOldVersion) return { error: { code: -32022, message: "Unsupported protocol version" } };
         this.isOldVersion = true;
-        return { result: { protocolVersion: OLD_VERSION, capabilities, serverInfo: { name: "fake", version: "1" } } };
+        return {
+          result: {
+            protocolVersion: LATEST_PROTOCOL_VERSION,
+            capabilities,
+            serverInfo: { name: "fake", version: "1" },
+          },
+        };
       case "server/discover":
         if (!this.refusesOldVersion && !this.onlyOnNewVersion) return unknownMethod;
         this.isOldVersion = false;
         return {
           result: {
             resultType: "complete",
-            supportedVersions: [NEW_VERSION],
+            supportedVersions: [STATELESS_PROTOCOL_VERSION],
             capabilities,
             ttlMs: 0,
             cacheScope: "private",
@@ -123,12 +127,15 @@ export class FakeMcp {
       case "skills/get": {
         const uri = params.uri ?? "";
         const skill = this.refreshed.get(uri) ?? this.skills.find(({ entry }) => entry.uri === uri)?.entry;
-        return skill ? { result: { skill } } : { error: { code: -32602, message: "No such skill" } };
+        return skill
+          ? { result: { skill } }
+          : { error: { code: JSON_RPC_ERROR_CODES.invalidParams, message: "No such skill" } };
       }
       case "resources/read": {
         const uri = params.uri ?? "";
         const content = this.skills.map(({ files }) => files[uri]).find((file) => file !== undefined);
-        if (content === undefined) return { error: { code: -32602, message: "No such resource" } };
+        if (content === undefined)
+          return { error: { code: JSON_RPC_ERROR_CODES.invalidParams, message: "No such resource" } };
         const body = typeof content === "string" ? { text: content } : { blob: content.toString("base64") };
         return { result: { contents: [{ uri, ...body }] } };
       }

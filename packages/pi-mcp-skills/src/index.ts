@@ -12,8 +12,8 @@ import { prepareToolCall } from "./tool-calls.ts";
 
 interface SharedCatalog {
   catalog: SkillCatalog;
-  /** Settles when the skills are listed. */
-  discovery: Promise<void>;
+  /** Whether MCP is on in the session it was made for, which applies to its subagents too. */
+  isEnabled: boolean;
   /** The number of sessions that use it. */
   userCount: number;
   /** What the servers of the session depend on besides Pi's own configuration. */
@@ -23,7 +23,6 @@ interface SharedCatalog {
 /** One session's use of a catalog. */
 interface Membership {
   catalog: SkillCatalog;
-  discovery: Promise<void>;
   /** Whether the catalog was made for this session, not for its parent. */
   isOwn: boolean;
   /** Ends the use, and all that the catalog does if this was the last. */
@@ -48,7 +47,7 @@ export default function mcpSkills(pi: ExtensionAPI): void {
   pi.on("resources_discover", async (event, ctx) => {
     const joined = joinCatalog(pi, ctx, event.cwd);
     membership = joined;
-    await joined.discovery;
+    await joined.catalog.ready;
     // Pi's context can't be used once the session has ended.
     if (membership !== joined) return;
     const { problems, skillFiles } = joined.catalog;
@@ -131,19 +130,18 @@ function joinCatalog(pi: ExtensionAPI, ctx: ExtensionContext, cwd: string): Memb
   let shared = inherited;
   if (!shared || isOwn) {
     // A subagent often runs without Pi's own MCP support, even if its parent has it.
-    const isEnabled = inherited !== undefined || hasBuiltInMcp(pi);
+    const isEnabled = inherited?.isEnabled ?? hasBuiltInMcp(pi);
     const servers = isEnabled ? readServers({ agentDir, cwd, projectTrusted, registered: pi.getMcpServers() }) : [];
     const { modelRegistry } = ctx;
     const providerToken = (provider: string) => modelRegistry.getApiKeyForProvider(provider);
-    const catalog = new SkillCatalog({ agentDir, cwd, providerToken });
-    shared = { catalog, discovery: catalog.discover(servers), userCount: 0, scope };
+    const catalog = new SkillCatalog({ agentDir, cwd, providerToken }, servers);
+    shared = { catalog, isEnabled, userCount: 0, scope };
   }
   const joined = shared;
   joined.userCount++;
   registry.set(id, joined);
   return {
     catalog: joined.catalog,
-    discovery: joined.discovery,
     isOwn,
     async leave() {
       // A resumed subagent may already have entered again under the same ID.

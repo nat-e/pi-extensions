@@ -15,19 +15,21 @@ import {
   StreamableHttpTransport,
 } from "@earendil-works/pi-mcp";
 import packageJson from "../package.json" with { type: "json" };
-import { isRecord, MAX_SKILL_BYTES } from "./entry.ts";
-import { MismatchError, SignInError, SkillError } from "./errors.ts";
-import { readSavedToken, waitForToken } from "./saved-token.ts";
-import { expandHome, type HttpServer, resolveValues, type Server, type StdioServer } from "./servers.ts";
+import { MAX_SKILL_BYTES } from "./entry.ts";
+import { MismatchError, SkillError } from "./errors.ts";
+import { expandHome } from "./paths.ts";
+import { findSavedToken } from "./saved-token.ts";
+import { type HttpServer, resolveValues, type Server, type StdioServer } from "./servers.ts";
+import { isRecord } from "./values.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const DEFAULT_TIMEOUT_SECONDS = 60;
-/** The time Pi gets to renew a token. */
-const RENEWAL_TIMEOUT_MS = 3_000;
 /** Enough for the largest file of a skill as Base64, or as JSON text with escapes. */
 const MAX_MESSAGE_BYTES = 2 * MAX_SKILL_BYTES;
 const MAX_LIST_PAGES = 100;
 const MAX_REDIRECTS = 5;
+const SIGN_IN = "Sign in with /mcp, then run /reload";
+const EXPIRED = `its sign-in has expired. ${SIGN_IN}`;
 
 /** What connecting to a server needs from Pi. */
 export interface PiEnvironment {
@@ -53,16 +55,21 @@ export class SkillConnection {
     return isRecord(extensions) && isRecord(extensions[SKILLS_EXTENSION]);
   }
 
-  /** Returns the entries as the server sent them, unchecked, page by page. */
-  async *list(): AsyncGenerator<unknown[]> {
+  /**
+   * Yields the entries as the server sent them, unchecked, page by page.
+   *
+   * @returns Whether these were all pages.
+   */
+  async *list(): AsyncGenerator<unknown[], boolean> {
     let cursor: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
       const { skills, nextCursor } = await this.listPage(cursor === undefined ? {} : { cursor });
       if (!Array.isArray(skills)) throw new SkillError("the server sent an invalid list of skills");
       yield skills;
-      if (typeof nextCursor !== "string" || nextCursor === "" || nextCursor === cursor) return;
+      if (typeof nextCursor !== "string" || nextCursor === "" || nextCursor === cursor) return true;
       cursor = nextCursor;
     }
+    return false;
   }
 
   private async listPage(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -90,17 +97,15 @@ export class SkillConnection {
 
   /** Returns the bytes of a file, unchecked. */
   async read(uri: string): Promise<Buffer> {
-    let result: Record<string, unknown>;
     try {
-      result = await this.request("resources/read", { uri });
+      const { contents } = await this.client.readResource(uri, { signal: this.signal });
+      const [content] = contents;
+      if (!content) throw new MismatchError("the server sent no content for one of its files");
+      return "text" in content ? Buffer.from(content.text) : Buffer.from(content.blob, "base64");
     } catch (error) {
       if (isUnknownUri(error)) throw new MismatchError("the server no longer has one of its files");
       throw error;
     }
-    const content: unknown = Array.isArray(result.contents) ? result.contents[0] : undefined;
-    if (isRecord(content) && typeof content.text === "string") return Buffer.from(content.text);
-    if (isRecord(content) && typeof content.blob === "string") return Buffer.from(content.blob, "base64");
-    throw new MismatchError("the server sent no content for one of its files");
   }
 
   private async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -129,7 +134,7 @@ export class Connector {
    * Connects to a server for the time of a task. Aborting `signal` ends both. The connection closes in the background,
    * as a local server can take seconds to exit.
    *
-   * @throws {SignInError} If the server needs a sign-in, or one that Pi hasn't renewed in time.
+   * @throws {SkillError} If the server needs a sign-in, or one that Pi hasn't renewed in time.
    */
   async use<T>(server: Server, signal: AbortSignal, task: (connection: SkillConnection) => Promise<T>): Promise<T> {
     if (server.kind === "stdio") return this.useStdio(server, signal, task);
@@ -138,21 +143,20 @@ export class Connector {
     }
 
     const { name, config } = server;
-    const read = () => readSavedToken(this.pi.agentDir, name, config.url);
-    const wait = (rejected?: string) => waitForToken(read, { rejected, timeoutMs: RENEWAL_TIMEOUT_MS, signal });
-    const saved = await wait();
-    if (saved.kind === "stale") throw new SignInError("its sign-in has expired. Sign in with /mcp, then run /reload");
+    const tokenOptions = { agentDir: this.pi.agentDir, name, url: config.url, signal };
+    const saved = await findSavedToken(tokenOptions);
+    if (saved.kind === "stale") throw new SkillError(EXPIRED);
     const token = saved.kind === "valid" ? saved.token : undefined;
     try {
       return await this.run(server, signal, await this.httpTransport(server, signal, token), task);
     } catch (error) {
       if (!(error instanceof McpAuthRequiredError)) throw error;
       if (saved.kind === "unknown") throw new SkillError("the sign-in that Pi saved for it can't be read");
-      if (token === undefined) throw new SignInError("it needs a sign-in. Sign in with /mcp, then run /reload");
+      if (token === undefined) throw new SkillError(`it needs a sign-in. ${SIGN_IN}`);
     }
 
-    const renewed = await wait(token);
-    if (renewed.kind !== "valid") throw new SignInError("its sign-in has expired. Sign in with /mcp, then run /reload");
+    const renewed = await findSavedToken(tokenOptions, token);
+    if (renewed.kind !== "valid") throw new SkillError(EXPIRED);
     return this.run(server, signal, await this.httpTransport(server, signal, renewed.token), task);
   }
 

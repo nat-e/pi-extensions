@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
+import { parseSkillBlock } from "@earendil-works/pi-coding-agent";
 
 interface Message {
   role: string;
@@ -72,7 +73,7 @@ export class FakeModel {
     const prompt = texts.find(({ role }) => role === "system" || role === "developer")?.text ?? "";
     const user = texts.find(({ role }) => role === "user")?.text ?? "";
     const results = texts.filter(({ role }) => role === "tool");
-    const inCommand = /^<skill name="[^"]+" location="([^"]+)">/.exec(user)?.[1];
+    const inCommand = parseSkillBlock(user)?.location;
     const listed = new RegExp(`<name>${this.skill}</name>[\\s\\S]*?<location>([^<]+)</location>`).exec(prompt)?.[1];
     const skillFile = inCommand ?? listed;
 

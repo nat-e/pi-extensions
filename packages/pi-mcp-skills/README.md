@@ -6,8 +6,7 @@
 
 MCP servers can serve [Agent Skills](https://agentskills.io) next to their tools, with the MCP skills extension [`io.modelcontextprotocol/skills`](https://github.com/modelcontextprotocol/ext-skills). [Pi](https://pi.dev) doesn't read them yet. With this extension, the skills of the MCP servers you have set up in Pi are normal Pi skills: Pi lists them, the model loads them when they fit the task, and you can load one with `/skill:<name>`.
 
-> [!WARNING]
-> **A connected server can give Pi instructions.** Skills load without asking you, and a skill can tell the model to run commands or scripts on your machine. Only add servers you trust. See [Trust](#trust).
+**A connected server can give Pi instructions.** Skills load without asking you, and a skill can tell the model to run commands or scripts on your machine. Only add servers you trust. See [Trust](#trust).
 
 ## Install
 
@@ -23,13 +22,17 @@ pi -e npm:@nat-e/pi-mcp-skills
 
 Requires Pi 1.0 or newer. There is nothing to configure: it uses the servers from `~/.pi/agent/mcp.json`, from `.pi/mcp.json` in projects you trust, and from other extensions, by [Pi's own rules](https://pi.dev/docs/latest/mcp). Run `/reload` after you add a server or sign in to one.
 
-## Names
+## Try it
 
-A skill's name starts with its server's name in your configuration. The skill `triage` of the server `linear` is `linear-triage`:
+Start Pi, or run `/reload`. The skills of your servers are in Pi's list of skills. Describe a task that fits one, or load it yourself:
 
 ```text
 /skill:linear-triage the issues from this week
 ```
+
+## Names
+
+A skill's name starts with its server's name in your configuration. The skill `triage` of the server `linear` is `linear-triage`.
 
 - Names have only lowercase letters, digits and hyphens, so the server `My_Server` gives `my-server-triage`.
 - If two skills would get the same name, both get their longer path, such as `acme-billing-refunds` and `acme-support-refunds`, or a short code at the end. So does a name longer than 64 characters.
@@ -62,7 +65,7 @@ Pi doesn't document the format of `mcp-auth.json` for extensions. If it changes,
 
 ## Limits
 
-- **5 seconds to list skills.** Servers are asked at the same time. The skills of a slower one are missing until `/reload`.
+- **5 seconds to list skills.** Servers are asked at the same time, and Pi waits for them when it starts. The skills of a slower one are missing until `/reload`.
 - **100 skills per server.**
 - **512 files and 16 MiB per skill**, the limits of the MCP extension.
 - **No generated skills.** Some servers mark a skill's content as `dynamic`, without digests, so it can't be checked.

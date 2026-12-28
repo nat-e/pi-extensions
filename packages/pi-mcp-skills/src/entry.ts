@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { MismatchError, SkillError } from "./errors.ts";
+import { fileSystemKey } from "./paths.ts";
+import { isRecord } from "./values.ts";
 
 /** A file of a skill, as its server lists it. */
 export interface SkillFile {
@@ -42,10 +44,6 @@ const SKILL_URI = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^\s\p{Cc}\p{Bidi_Control}"'`<>
 // Characters that Windows doesn't allow or reads as something else, and those that hide or reorder text.
 const UNSAFE_CHARACTERS = /[\\:*?"<>|\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Checks an entry of `skills/list` or `skills/get`.
@@ -128,11 +126,6 @@ function decodePath(encoded: string): string | undefined {
           Buffer.byteLength(segment) <= MAX_SEGMENT_BYTES,
       );
   return isSafe ? path : undefined;
-}
-
-/** What a path is to a file system that ignores case and Unicode composition. */
-export function fileSystemKey(path: string): string {
-  return path.normalize("NFC").toLowerCase();
 }
 
 /** Whether these are the bytes that the server listed for the file. */

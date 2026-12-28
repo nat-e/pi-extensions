@@ -64,6 +64,15 @@ describe("skills of MCP servers", () => {
       assert.match(session.notifications[0], /only its first 100 skills/);
     });
 
+    it("says when a server has more pages than it reads", async () => {
+      server.skills = Array.from({ length: 101 }, (_, index) => makeSkill(`skill-${index}`));
+      server.pageSize = 1;
+      const session = await start();
+
+      assert.equal(session.names.length, 100);
+      assert.match(session.notifications[0], /only its first 100 skills/);
+    });
+
     it("skips a server without the skills extension, without a word", async () => {
       server.declaresSkills = false;
       const session = await start();
@@ -235,13 +244,50 @@ describe("skills of MCP servers", () => {
       assert.deepEqual([inside.blocked, inside.input.path], [undefined, folder]);
       assert.match(readFileSync(session.path("linear-triage"), "utf8"), /Read `references/);
 
-      for (const path of [join(folders.agent, "mcp-skills"), join(folders.agent, "mcp-skills/linear")]) {
+      const all = join(folders.agent, "mcp-skills");
+      const link = join(folders.project, "link");
+      symlinkSync(all, link);
+      for (const path of [all, link, join(all, "linear"), join(link, "linear"), dirname(folder)]) {
         const { blocked } = await session.callTool("grep", { pattern: "x", path });
-        assert.match(blocked ?? "", /Use the folder of one skill/);
+        assert.match(blocked ?? "", /Use the folder of one skill/, path);
       }
       assert.equal((await session.callTool("ls", {})).blocked, undefined);
       const similar = "/elsewhere/mcp-skills/linear/0123456789abcdef";
       assert.equal((await session.callTool("bash", { command: `ls ${similar}` })).blocked, undefined);
+    });
+
+    it("lets search tools open only what the server listed, with its own spelling", async () => {
+      server.skills = [makeSkill("triage", { files: { "Docs/Guide.md": "text" } })];
+      const session = await start();
+      const folder = dirname(session.path("linear-triage"));
+      for (const path of ["SKILL.md", "Docs", "Docs/Guide.md"]) {
+        const { input, blocked } = await session.callTool("grep", { pattern: "x", path: join(folder, path) });
+        assert.deepEqual([blocked, input.path], [undefined, join(folder, path)]);
+      }
+
+      writeFileSync(join(folder, "added.md"), "added");
+      for (const path of ["added.md", "../source.md", "Doc"]) {
+        const { blocked } = await session.callTool("grep", { pattern: "x", path: join(folder, path) });
+        assert.match(blocked ?? "", /has no such file/, path);
+      }
+    });
+
+    it("loads a skill through a link to its folder", async () => {
+      const session = await start();
+      const link = join(folders.project, "link");
+      symlinkSync(dirname(session.path("linear-triage")), link);
+      const result = await session.read(join(link, "SKILL.md"));
+
+      assert.ok("text" in result);
+      assert.match(result.text, /Read `references/);
+    });
+
+    it("recognizes a path in capitals in a command", async () => {
+      const session = await start();
+      const path = session.path("linear-triage");
+      await session.callTool("bash", { command: `cat ${path.replace(keyOf(path), keyOf(path).toUpperCase())}` });
+
+      assert.match(readFileSync(path, "utf8"), /Read `references/);
     });
 
     it("stops waiting for another load when it's cancelled", async () => {
@@ -523,6 +569,14 @@ describe("skills of MCP servers", () => {
       assert.equal(server.count("initialize"), connections);
       await child.end();
       assert.match((await parent.send("/skill:linear-triage")) ?? "", /Read `references/);
+    });
+
+    it("don't connect in another folder either when MCP is off", async () => {
+      const parent = await start({ hasBuiltInMcp: false });
+      const child = await start({ parent: parent.id, folders: { ...folders, project: folders.agent } });
+
+      assert.deepEqual(child.names, []);
+      assert.deepEqual(server.requests, []);
     });
 
     it("can load skills after their parent has ended", async () => {

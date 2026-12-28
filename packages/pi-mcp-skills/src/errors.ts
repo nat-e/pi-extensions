@@ -1,13 +1,14 @@
 import { McpAuthRequiredError, McpError, McpHttpError, McpTimeoutError } from "@earendil-works/pi-mcp";
 
 /** A failure whose message is safe to show: it quotes no credentials and no text from a server. */
-export class SkillError extends Error {}
-
-/** The server wants credentials that Pi doesn't have, or no longer has. */
-export class SignInError extends SkillError {}
+export class SkillError extends Error {
+  override readonly name: string = "SkillError";
+}
 
 /** What a server sent isn't what it listed. Its listing may be out of date. */
-export class MismatchError extends SkillError {}
+export class MismatchError extends SkillError {
+  override readonly name = "MismatchError";
+}
 
 /**
  * Describes any failure in words that are safe to show. Messages of other errors can hold what a server sent, or a

@@ -1,9 +1,10 @@
-import { CACHE_FOLDER, SkillCache, type SkillFolder } from "./cache.ts";
+import { type CacheLocation, SkillCache, type SkillFolder } from "./cache.ts";
 import { Connector, type PiEnvironment, type SkillConnection } from "./connection.ts";
-import { isRecord, parseEntry, type SkillEntry } from "./entry.ts";
+import { parseEntry, type SkillEntry } from "./entry.ts";
 import { describeError, MismatchError, SkillError } from "./errors.ts";
 import { assignNames, type ServedSkill } from "./names.ts";
 import type { Server } from "./servers.ts";
+import { isRecord } from "./values.ts";
 
 /** A skill that Pi lists. */
 interface CatalogSkill {
@@ -37,36 +38,26 @@ const LIST_TIMEOUT_MS = 5_000;
 const LOAD_TIMEOUT_MS = 120_000;
 const MAX_SKILLS_PER_SERVER = 100;
 const MAX_PROBLEMS_PER_SERVER = 5;
-const KEY = /(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])/g;
-const FOLDER_PATH = new RegExp(
-  `${CACHE_FOLDER}[\\\\/]+(?<server>[A-Za-z0-9_-]+)[\\\\/]+(?<key>[0-9a-f]{16})(?:[\\\\/]+(?<name>[a-z0-9-]+))?`,
-  "g",
-);
+const KEY = /(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])/gi;
 
 /** The skills that the user's MCP servers had when a session started. Its subagents share it. */
 export class SkillCatalog {
   /** What the user should know about servers whose skills are missing. */
   readonly problems: string[] = [];
+  /** Settles when the skills are listed, after little more than 5 seconds at most. Never rejects. */
+  readonly ready: Promise<void>;
   private readonly cache: SkillCache;
   private readonly connector: Connector;
   private readonly skills = new Map<string, CatalogSkill>();
   /** Aborted by `close`. */
   private readonly closing = new AbortController();
-  private discovery: Promise<void> | undefined;
   private pruning: Promise<void> | undefined;
 
-  constructor(pi: PiEnvironment) {
+  /** Starts to list the skills of all servers at once, without downloading them. */
+  constructor(pi: PiEnvironment, servers: readonly Server[]) {
     this.cache = new SkillCache(pi.agentDir);
     this.connector = new Connector(pi);
-  }
-
-  /**
-   * Lists the skills of all servers at once, without downloading them. Takes little more than 5 seconds at most, and
-   * never rejects.
-   */
-  discover(servers: readonly Server[]): Promise<void> {
-    this.discovery ??= this.listAll(servers);
-    return this.discovery;
+    this.ready = this.listAll(servers);
   }
 
   /** The SKILL.md files for Pi to list, by name. */
@@ -79,17 +70,9 @@ export class SkillCatalog {
     return this.skills.get(name)?.listed;
   }
 
-  /**
-   * Returns the folder and file names that lead from the folder of all skills to an absolute path:
-   * `[server, key, name, ...]`. For a path elsewhere, returns undefined.
-   */
-  locate(path: string): string[] | undefined {
-    const names = this.cache.locate(path);
-    if (names) return names;
-    // The same folder can have another path through a link.
-    const segments = path.split(/[\\/]/);
-    const keyIndex = segments.findIndex((segment) => this.findByKey(segment));
-    return keyIndex > 0 ? segments.slice(keyIndex - 1) : undefined;
+  /** Says which part of the cache an absolute path without links leads to, or undefined for a path elsewhere. */
+  locate(path: string): CacheLocation | undefined {
+    return this.cache.locate(path);
   }
 
   /**
@@ -97,13 +80,13 @@ export class SkillCatalog {
    *
    * @returns The listed or newer versions of skills, and the first folder that is none of those but exists.
    */
-  findKeys(text: string): { known: SkillFolder[]; unknown?: { name?: string } } {
-    const keys = new Set([...text.matchAll(KEY)].map(([key]) => key));
+  findFolders(text: string): { known: SkillFolder[]; unknown?: { name?: string } } {
+    const keys = new Set([...text.matchAll(KEY)].map(([key]) => key.toLowerCase()));
     const known = [...keys].map((key) => this.findByKey(key)).filter((folder) => folder !== undefined);
-    const unknown = [...text.matchAll(FOLDER_PATH)]
-      .map(({ groups = {} }) => groups)
+    const unknown = this.cache
+      .findLocations(text)
       .find(({ server, key }) => !this.findByKey(key) && this.cache.hasFolder(server, key));
-    return { known, ...(unknown ? { unknown: { name: unknown.name } } : {}) };
+    return { known, unknown };
   }
 
   /** Returns the listed or newer version of a skill with this key. */
@@ -142,7 +125,7 @@ export class SkillCatalog {
   /** Ends all that runs, for good. */
   async close(): Promise<void> {
     this.closing.abort();
-    await this.discovery;
+    await this.ready;
     await Promise.all([this.connector.settle(), this.pruning]);
   }
 
@@ -229,28 +212,20 @@ export class SkillCatalog {
 /** Checks the entries of a server page by page, up to the limit. Keeps nothing of the invalid ones but the reason. */
 async function readList(
   server: string,
-  pages: AsyncIterable<unknown[]>,
+  pages: AsyncGenerator<unknown[], boolean>,
 ): Promise<{ entries: SkillEntry[]; problems: string[] }> {
   const entries = new Map<string, SkillEntry>();
   const problems: string[] = [];
   let skippedCount = 0;
-  const result = () => {
-    const hiddenCount = skippedCount - problems.length;
-    const more = hiddenCount > 0 ? [`${server}: skipped ${hiddenCount} more skills`] : [];
-    return { entries: [...entries.values()], problems: [...problems, ...more] };
-  };
-
-  for await (const page of pages) {
-    for (const value of page) {
-      if (entries.size === MAX_SKILLS_PER_SERVER) {
-        const { problems: skipped } = result();
-        const limit = `${server}: only its first ${MAX_SKILLS_PER_SERVER} skills are available`;
-        return { entries: [...entries.values()], problems: [...skipped, limit] };
-      }
+  let page = await pages.next();
+  while (!page.done) {
+    for (const value of page.value) {
       try {
         const entry = parseEntry(value);
         if (entries.has(entry.uri)) throw new SkillError("the server listed it twice");
         entries.set(entry.uri, entry);
+        // One more shows that there are too many.
+        if (entries.size > MAX_SKILLS_PER_SERVER) break;
       } catch (error) {
         skippedCount++;
         if (problems.length < MAX_PROBLEMS_PER_SERVER) {
@@ -258,8 +233,17 @@ async function readList(
         }
       }
     }
+    if (entries.size > MAX_SKILLS_PER_SERVER) break;
+    page = await pages.next();
   }
-  return result();
+
+  if (skippedCount > problems.length) {
+    problems.push(`${server}: skipped ${skippedCount - problems.length} more skills`);
+  }
+  const available = [...entries.values()].slice(0, MAX_SKILLS_PER_SERVER);
+  const isComplete = page.done && page.value && available.length === entries.size;
+  if (!isComplete) problems.push(`${server}: only its first ${available.length} skills are available`);
+  return { entries: available, problems };
 }
 
 /** Names a skill that may be invalid. An invalid name isn't shown, as it can hold anything. */
